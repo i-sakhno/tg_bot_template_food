@@ -1,0 +1,44 @@
+"""Корзина."""
+from aiogram import Router, F
+from aiogram.filters import Command
+from aiogram.types import Message, CallbackQuery
+
+from database import db as dbmod
+from database.repositories import cart as cart_repo
+from keyboards import client as kb
+from services import pricing
+
+router = Router()
+
+
+def _cart_text(items):
+    if not items:
+        return "🛒 Корзина пуста.\n\nЗагляните в меню — соберём шаурму."
+    lines, total = [], 0.0
+    for i, it in enumerate(items, 1):
+        lines.append(f"{i}. {pricing.item_name(it)} — {pricing.money(pricing.item_price(it))}")
+        total += pricing.item_price(it)
+    return "🛒 <b>Ваш заказ</b>\n\n" + "\n".join(lines) + f"\n\nИтого: <b>{pricing.money(total)}</b>"
+
+
+@router.message(Command("cart"))
+async def cmd_cart(message: Message):
+    async with dbmod.db() as conn:
+        items = await cart_repo.cart_get(conn, message.from_user.id)
+    await message.answer(_cart_text(items), reply_markup=kb.cart(bool(items)))
+
+
+@router.callback_query(F.data == "cart")
+async def cb_cart(cq: CallbackQuery):
+    await cq.answer()
+    async with dbmod.db() as conn:
+        items = await cart_repo.cart_get(conn, cq.from_user.id)
+    await cq.message.edit_text(_cart_text(items), reply_markup=kb.cart(bool(items)))
+
+
+@router.callback_query(F.data == "clear")
+async def cb_clear(cq: CallbackQuery):
+    await cq.answer("Корзина очищена")
+    async with dbmod.db() as conn:
+        await cart_repo.cart_clear(conn, cq.from_user.id)
+    await cq.message.edit_text(_cart_text([]), reply_markup=kb.cart(False))
