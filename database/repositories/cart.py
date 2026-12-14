@@ -19,3 +19,17 @@ async def cart_set(conn, user_id, items):
 
 async def cart_clear(conn, user_id):
     await cart_set(conn, user_id, [])
+
+
+async def cart_get_location(conn, user_id):
+    """Выбранная клиентом точка (хранится в корзине между сообщениями)."""
+    cur = await conn.execute("SELECT location_id FROM carts WHERE user_id=?", (user_id,))
+    row = await cur.fetchone()
+    return row["location_id"] if row and row["location_id"] is not None else None
+
+
+async def cart_set_location(conn, user_id, location_id):
+    await conn.execute(
+        "INSERT INTO carts(user_id, items, updated_at, location_id) VALUES(?, '[]', ?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET location_id=excluded.location_id",
+        (user_id, time.time(), location_id))

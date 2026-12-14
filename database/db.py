@@ -1,5 +1,6 @@
 """Подключение к SQLite, схема, миграции и стартовое наполнение меню."""
 import os
+import time
 from contextlib import asynccontextmanager
 
 import aiosqlite
@@ -7,6 +8,38 @@ import aiosqlite
 import config
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL DEFAULT '',
+    stations INTEGER NOT NULL DEFAULT 2,
+    working_hours TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS admins (
+    user_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    username TEXT,
+    is_superadmin INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS admin_locations (
+    admin_user_id INTEGER NOT NULL,
+    location_id INTEGER NOT NULL,
+    PRIMARY KEY (admin_user_id, location_id)
+);
+CREATE TABLE IF NOT EXISTS invite_tokens (
+    token TEXT PRIMARY KEY,
+    created_by INTEGER,
+    location_ids TEXT NOT NULL DEFAULT '[]',
+    is_superadmin INTEGER NOT NULL DEFAULT 0,
+    expires_at REAL NOT NULL DEFAULT 0,
+    used_by INTEGER,
+    used_at REAL
+);
 CREATE TABLE IF NOT EXISTS sizes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -14,7 +47,8 @@ CREATE TABLE IF NOT EXISTS sizes (
     price REAL NOT NULL DEFAULT 0,
     prep_seconds INTEGER NOT NULL DEFAULT 0,
     sort INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    location_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS shawarmas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -23,7 +57,8 @@ CREATE TABLE IF NOT EXISTS shawarmas (
     price_surcharge REAL NOT NULL DEFAULT 0,
     prep_seconds INTEGER NOT NULL DEFAULT 0,
     sort INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    location_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS addons (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -31,7 +66,8 @@ CREATE TABLE IF NOT EXISTS addons (
     price REAL NOT NULL DEFAULT 0,
     prep_seconds INTEGER NOT NULL DEFAULT 0,
     sort INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    location_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -41,7 +77,8 @@ CREATE TABLE IF NOT EXISTS products (
     price REAL NOT NULL DEFAULT 0,
     prep_seconds INTEGER NOT NULL DEFAULT 0,
     sort INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    location_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,12 +94,15 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at REAL NOT NULL,
     started_at REAL,
     ready_at REAL,
-    done_at REAL
+    done_at REAL,
+    location_id INTEGER,
+    phone_order INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS carts (
     user_id INTEGER PRIMARY KEY,
     items TEXT NOT NULL DEFAULT '[]',
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    location_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at);
@@ -129,11 +169,26 @@ async def init_db():
     conn.row_factory = aiosqlite.Row
     await conn.executescript(SCHEMA)
 
-    # Миграция старой таблицы orders (из предыдущей версии бота).
+    # Миграции для уже существующих БД: добавляем недостающие колонки.
     cols = await _columns(conn, "orders")
-    for col, ddl in (("client_name", "TEXT"), ("client_phone", "TEXT"), ("done_at", "REAL")):
+    for col, ddl in (
+        ("client_name", "TEXT"),
+        ("client_phone", "TEXT"),
+        ("done_at", "REAL"),
+        ("location_id", "INTEGER"),
+        ("phone_order", "INTEGER NOT NULL DEFAULT 0"),
+    ):
         if col not in cols:
             await conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
+
+    for table in ("sizes", "shawarmas", "addons", "products"):
+        cols = await _columns(conn, table)
+        if "location_id" not in cols:
+            await conn.execute(f"ALTER TABLE {table} ADD COLUMN location_id INTEGER")
+
+    cols = await _columns(conn, "carts")
+    if "location_id" not in cols:
+        await conn.execute("ALTER TABLE carts ADD COLUMN location_id INTEGER")
 
     await _seed(conn)
     await conn.commit()
@@ -164,3 +219,30 @@ async def _seed(conn):
         await conn.executemany(
             "INSERT INTO products(category, name, description, price, prep_seconds, sort) VALUES(?,?,?,?,?,?)",
             DEFAULT_PRODUCTS)
+
+    # Точка продаж по умолчанию (обратная совместимость и первая точка).
+    cur = await conn.execute("SELECT id FROM locations WHERE active=1 ORDER BY sort, id LIMIT 1")
+    row = await cur.fetchone()
+    if row is None:
+        cur = await conn.execute("SELECT id FROM locations ORDER BY sort, id LIMIT 1")
+        row = await cur.fetchone()
+    if row is None:
+        cur = await conn.execute(
+            "INSERT INTO locations(name, address, stations, working_hours, active, sort, created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("Основная", "", config.STATIONS, "", 1, 0, time.time()))
+        default_location_id = cur.lastrowid
+    else:
+        default_location_id = row["id"]
+
+    # Суперадмины из env автоматически попадают в таблицу admins.
+    for uid in config.ADMIN_IDS:
+        await conn.execute(
+            "INSERT INTO admins(user_id, name, is_superadmin, active, created_at) "
+            "VALUES(?,?,?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET is_superadmin=1, active=1",
+            (uid, "", 1, 1, time.time()))
+
+    # Старые заказы без точки привязываем к точке по умолчанию.
+    await conn.execute(
+        "UPDATE orders SET location_id=? WHERE location_id IS NULL", (default_location_id,))

@@ -5,15 +5,22 @@ from . import ikb
 from services.pricing import money
 
 
-def main_menu(is_admin=False):
-    rows = [
-        [("🍽 Меню", "menu")],
-        [("🛒 Корзина", "cart"), ("📋 Мои заказы", "orders")],
-        [("⏱ Сколько ждать?", "wait")],
-    ]
+def main_menu(is_admin=False, location_name=None):
+    rows = []
+    if location_name:
+        rows.append([(f"📍 {location_name}", "choose_loc")])
+    rows.append([("🍽 Меню", "menu")])
+    rows.append([("🛒 Корзина", "cart"), ("📋 Мои заказы", "orders")])
+    rows.append([("⏱ Сколько ждать?", "wait")])
     if is_admin:
         rows.append([("🛠 Очередь заказов", "adm:list")])
     return ikb(rows)
+
+
+def locations_kb(rows):
+    kb = [[(f"📍 {r['name']}" + (f" · {r['address']}" if r["address"] else ""),
+            f"setloc:{r['id']}")] for r in rows]
+    return ikb(kb)
 
 
 def categories_kb(category_codes):

@@ -17,3 +17,21 @@ class OrderCheckout(StatesGroup):
 class AdminMenu(StatesGroup):
     """Пошаговый ввод/редактирование позиции меню."""
     waiting_value = State()
+
+
+class AdminLocation(StatesGroup):
+    """Пошаговый ввод/редактирование точки продаж."""
+    waiting_value = State()
+
+
+class AdminInvite(StatesGroup):
+    """Добавление администратора по ID/@username."""
+    waiting_value = State()
+
+
+class PhoneOrder(StatesGroup):
+    """Заказ по телефону: сборка → имя → телефон → подтверждение."""
+    building = State()
+    waiting_name = State()
+    waiting_phone = State()
+    waiting_confirm = State()

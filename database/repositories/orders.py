@@ -5,21 +5,25 @@ import time
 from .kv import kv_get, kv_set
 
 
-async def next_code(conn, now):
-    """Дневной номер заказа: 001, 002, ... (сбрасывается в 00:00)."""
+async def next_code(conn, now, location_id=None):
+    """Дневной номер заказа: 001, 002, ... в разрезе точки (сброс в 00:00)."""
     day = time.strftime("%y%m%d", time.localtime(now))
-    key = "seq:" + day
+    suffix = f":loc{location_id}" if location_id is not None else ""
+    key = f"seq:{day}{suffix}"
     n = int(await kv_get(conn, key, "0")) + 1
     await kv_set(conn, key, n)
     return f"{n:03d}"
 
 
-async def create_order(conn, user_id, username, client_name, client_phone, items, total, work, code):
+async def create_order(conn, user_id, username, client_name, client_phone, items, total, work,
+                       code, location_id=None, phone_order=0):
     cur = await conn.execute(
-        "INSERT INTO orders(code, user_id, username, client_name, client_phone, items, total, work, status, created_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)",
+        "INSERT INTO orders(code, user_id, username, client_name, client_phone, items, total, "
+        "work, status, created_at, location_id, phone_order) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)",
         (code, user_id, username, client_name, client_phone,
-         json.dumps(items, ensure_ascii=False), total, work, time.time()),
+         json.dumps(items, ensure_ascii=False), total, work, time.time(),
+         location_id, int(bool(phone_order))),
     )
     return cur.lastrowid
 
@@ -29,17 +33,47 @@ async def get_order(conn, order_id):
     return await cur.fetchone()
 
 
-async def list_active(conn):
-    cur = await conn.execute(
-        "SELECT * FROM orders WHERE status IN ('new', 'cooking') ORDER BY created_at, id")
+async def list_active(conn, location_id=None):
+    if location_id is None:
+        cur = await conn.execute(
+            "SELECT * FROM orders WHERE status IN ('new', 'cooking') ORDER BY created_at, id")
+    else:
+        cur = await conn.execute(
+            "SELECT * FROM orders WHERE status IN ('new', 'cooking') AND location_id=? "
+            "ORDER BY created_at, id", (location_id,))
     return await cur.fetchall()
 
 
-async def list_pending(conn):
+async def list_pending(conn, location_id=None):
     """Заказы, которые админ ещё не закрыл: new, cooking, ready."""
-    cur = await conn.execute(
-        "SELECT * FROM orders WHERE status IN ('new', 'cooking', 'ready') ORDER BY created_at, id")
+    if location_id is None:
+        cur = await conn.execute(
+            "SELECT * FROM orders WHERE status IN ('new', 'cooking', 'ready') ORDER BY created_at, id")
+    else:
+        cur = await conn.execute(
+            "SELECT * FROM orders WHERE status IN ('new', 'cooking', 'ready') AND location_id=? "
+            "ORDER BY created_at, id", (location_id,))
     return await cur.fetchall()
+
+
+async def _list_for_locations(conn, location_ids, statuses):
+    if not location_ids:
+        return []
+    st_ph = ",".join("?" for _ in statuses)
+    loc_ph = ",".join("?" for _ in location_ids)
+    cur = await conn.execute(
+        f"SELECT * FROM orders WHERE status IN ({st_ph}) AND location_id IN ({loc_ph}) "
+        "ORDER BY created_at, id",
+        list(statuses) + list(location_ids))
+    return await cur.fetchall()
+
+
+async def list_active_for_locations(conn, location_ids):
+    return await _list_for_locations(conn, location_ids, ("new", "cooking"))
+
+
+async def list_pending_for_locations(conn, location_ids):
+    return await _list_for_locations(conn, location_ids, ("new", "cooking", "ready"))
 
 
 async def list_by_user(conn, user_id, since=None, limit=10):

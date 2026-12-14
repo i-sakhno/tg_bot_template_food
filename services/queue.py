@@ -19,13 +19,14 @@ def remaining(o, now):
     return float(o["work"])
 
 
-def schedule(rows, now, extra_work=None):
+def schedule(rows, now, extra_work=None, stations=None):
     """
-    Симуляция: STATIONS параллельных мест, FIFO по времени создания.
-    Возвращает (eta, position, finish_by_id). Если extra_work не задан,
-    возвращает eta=None (только карту финишей для существующих заказов).
+    Симуляция: `stations` параллельных мест точки (по умолчанию config.STATIONS),
+    FIFO по времени создания. Возвращает (eta, position, finish_by_id).
+    Если extra_work не задан, возвращает eta=None (только карту финишей).
     """
-    free = [now] * max(1, config.STATIONS)
+    places = stations if stations is not None else config.STATIONS
+    free = [now] * max(1, int(places))
     finish = {}
     for o in rows:
         start = max(now, min(free))
