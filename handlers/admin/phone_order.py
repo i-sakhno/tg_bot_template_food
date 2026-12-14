@@ -285,6 +285,9 @@ async def proc_po_phone(message: Message, state: FSMContext):
     if not digits.isdigit() or len(digits) < 6:
         await message.answer("Похоже, это не номер. Введите номер цифрами.")
         return
+    # Приводим номер к единому виду с ведущим «+».
+    if phone and not phone.startswith("+"):
+        phone = "+" + phone
     await state.update_data(client_phone=phone)
     await state.set_state(PhoneOrder.waiting_confirm)
     data = await state.get_data()

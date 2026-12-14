@@ -75,6 +75,9 @@ async def proc_phone(message: Message, state: FSMContext):
             await message.answer("Похоже, это не номер. Нажмите кнопку «Поделиться номером» "
                                  "или введите номер цифрами.")
             return
+    # Telegram-контакт приходит без «+»; приводим номер к единому виду.
+    if phone and not phone.startswith("+"):
+        phone = "+" + phone
     await state.update_data(client_phone=phone)
     data = await state.get_data()
     async with dbmod.db() as conn:
