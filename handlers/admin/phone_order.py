@@ -11,7 +11,7 @@ from database.repositories import menu as menu_repo
 from database.repositories import orders as orders_repo
 from handlers.admin import orders_admin
 from keyboards import admin as adm_kb
-from services import auth, pricing, queue as queue_service
+from services import auth, pricing, phone as phone_service, queue as queue_service
 from states.states import PhoneOrder
 
 router = Router()
@@ -279,15 +279,11 @@ async def proc_po_phone(message: Message, state: FSMContext):
         await message.answer("Отменено.")
         await orders_admin.send_queue(message)
         return
-    phone = (message.text or "").strip()
-    digits = (phone.replace("+", "").replace(" ", "").replace("-", "")
-              .replace("(", "").replace(")", ""))
-    if not digits.isdigit() or len(digits) < 6:
-        await message.answer("Похоже, это не номер. Введите номер цифрами.")
+    phone = phone_service.normalize_phone(message.text or "")
+    if not phone:
+        await message.answer(
+            "Похоже, это не номер. Введите номер в формате +375 XX XXX-XX-XX.")
         return
-    # Приводим номер к единому виду с ведущим «+».
-    if phone and not phone.startswith("+"):
-        phone = "+" + phone
     await state.update_data(client_phone=phone)
     await state.set_state(PhoneOrder.waiting_confirm)
     data = await state.get_data()

@@ -13,7 +13,7 @@ from database.repositories import orders as orders_repo
 from handlers.client import common
 from keyboards import client as kb
 from keyboards import admin as adm_kb
-from services import pricing, queue as queue_service, notifications
+from services import pricing, phone as phone_service, queue as queue_service, notifications
 from states.states import OrderCheckout
 
 router = Router()
@@ -66,18 +66,13 @@ async def proc_name(message: Message, state: FSMContext):
 
 @router.message(OrderCheckout.waiting_phone)
 async def proc_phone(message: Message, state: FSMContext):
-    if message.contact:
-        phone = message.contact.phone_number
-    else:
-        phone = (message.text or "").strip()
-        digits = phone.replace("+", "").replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-        if not digits.isdigit() or len(digits) < 6:
-            await message.answer("Похоже, это не номер. Нажмите кнопку «Поделиться номером» "
-                                 "или введите номер цифрами.")
-            return
-    # Telegram-контакт приходит без «+»; приводим номер к единому виду.
-    if phone and not phone.startswith("+"):
-        phone = "+" + phone
+    raw = message.contact.phone_number if message.contact else (message.text or "")
+    phone = phone_service.normalize_phone(raw)
+    if not phone:
+        await message.answer(
+            "Похоже, это не номер. Нажмите кнопку «Поделиться номером» "
+            "или введите номер в формате +375 XX XXX-XX-XX.")
+        return
     await state.update_data(client_phone=phone)
     data = await state.get_data()
     async with dbmod.db() as conn:
