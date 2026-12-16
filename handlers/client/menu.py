@@ -56,20 +56,6 @@ async def cb_home(cq: CallbackQuery, state: FSMContext):
     await cq.message.edit_text(text, reply_markup=markup)
 
 
-@router.callback_query(F.data == "client:home")
-async def cb_client_home(cq: CallbackQuery, state: FSMContext):
-    """Переход в клиентский режим (для админа — по кнопке из очереди)."""
-    await state.clear()
-    await cq.answer()
-    async with dbmod.db() as conn:
-        loc_id, _ = await common.current_location(conn, cq.from_user.id)
-        if loc_id is None:
-            await _edit_location_prompt(cq, conn)
-            return
-        text, markup = await common.main_menu_payload(conn, cq.from_user.id)
-    await cq.message.edit_text(text, reply_markup=markup)
-
-
 @router.callback_query(F.data.startswith("cat:"))
 async def cb_category(cq: CallbackQuery, state: FSMContext):
     cat = cq.data.split(":", 1)[1]

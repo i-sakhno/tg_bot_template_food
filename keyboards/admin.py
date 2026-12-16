@@ -13,11 +13,13 @@ def new_order(order_id, code):
 
 def queue_nav(is_superadmin=False):
     rows = [
-        [("🔄 Обновить", "adm:list"), ("🛒 Клиентский режим", "client:home")],
-        [("📝 Меню", "adm:menu"), ("➕ Заказ по телефону", "adm:phone")],
+        [("🔄 Обновить", "adm:list")],
+        [("📝 Меню", "adm:menu")],
+        [("📞 Заказ по телефону", "adm:phone")],
     ]
     if is_superadmin:
-        rows.append([("📍 Точки", "adm:locations"), ("👥 Админы", "adm:admins")])
+        rows.append([("📍 Точки", "adm:locations")])
+        rows.append([("👥 Админы", "adm:admins")])
     return rows
 
 
@@ -79,12 +81,34 @@ def location_list(rows):
 
 def admins_list(rows):
     kb = [[(f"{'👑' if r['is_superadmin'] else '👤'} "
-            f"{r['name'] or r['username'] or r['user_id']} — удалить",
-            f"adm:admdel:{r['user_id']}")] for r in rows]
+            f"{r['name'] or r['username'] or r['user_id']}",
+            f"adm:adminfo:{r['user_id']}"),
+           ("🗑", f"adm:admdel:{r['user_id']}")] for r in rows]
     kb.append([("🔗 Пригласить по ссылке", "adm:inv")])
     kb.append([("👤 Добавить по ID/@username", "adm:admid")])
     kb.append([("← К очереди", "adm:list")])
     return ikb(kb)
+
+
+def admin_card(user_id):
+    """Карточка администратора: действия над одним человеком."""
+    return ikb([
+        [("🗑 Удалить администратора", f"adm:admdel:{user_id}")],
+        [("← К админам", "adm:admins")],
+    ])
+
+
+def confirm_delete(yes_cb, no_cb):
+    """Клавиатура подтверждения удаления: «Да, удалить» / «Отмена»."""
+    return ikb([[
+        ("✅ Да, удалить", yes_cb),
+        ("❌ Отмена", no_cb),
+    ]])
+
+
+def cancel_kb():
+    """Кнопка отмены для пошаговых форм ввода."""
+    return ikb([[("❌ Отмена", "adm:cancel")]])
 
 
 def invite_locations(locations):

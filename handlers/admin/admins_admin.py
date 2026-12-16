@@ -1,4 +1,6 @@
 """Админ: управление администраторами и инвайт-ссылки (только суперадмин)."""
+import time
+
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
@@ -148,7 +150,79 @@ async def cb_admin_cancel(cq: CallbackQuery, state: FSMContext):
     await cq.message.edit_text("<b>Администраторы</b>", reply_markup=adm_kb.admins_list(rows))
 
 
+async def _render_admin_card(conn, uid):
+    """Текст и клавиатура карточки администратора (или None, None)."""
+    row = await admins_repo.get_admin(conn, uid)
+    if not row:
+        return None, None
+    loc_ids = set(await admins_repo.admin_location_ids(conn, uid))
+    locs = await loc_repo.list_locations(conn, active_only=False)
+    is_super = bool(row["is_superadmin"])
+    if is_super:
+        role = "👑 Суперадмин"
+        loc_line = "все точки"
+    else:
+        role = "👤 Администратор"
+        loc_line = (", ".join(r["name"] for r in locs if r["id"] in loc_ids)
+                    or "— (точки не привязаны)")
+    username = f"@{row['username']}" if row["username"] else "—"
+    created = (time.strftime("%d.%m.%Y %H:%M", time.localtime(row["created_at"]))
+               if row["created_at"] else "—")
+    text = (
+        f"<b>Администратор</b>\n"
+        f"Имя: <b>{row['name'] or '—'}</b>\n"
+        f"Username: {username}\n"
+        f"Telegram ID: <code>{row['user_id']}</code>\n"
+        f"Роль: {role}\n"
+        f"Точки: {loc_line}\n"
+        f"Добавлен: {created}"
+    )
+    return text, adm_kb.admin_card(uid)
+
+
+@router.callback_query(F.data.startswith("adm:adminfo:"))
+async def cb_admin_info(cq: CallbackQuery):
+    uid = int(cq.data.split(":")[2])
+    async with dbmod.db() as conn:
+        if not await auth.is_superadmin(conn, cq.from_user.id):
+            await cq.answer("Только для суперадмина", show_alert=True)
+            return
+        text, markup = await _render_admin_card(conn, uid)
+    if text is None:
+        await cq.answer("Админ не найден", show_alert=True)
+        return
+    await cq.answer()
+    await cq.message.edit_text(text, reply_markup=markup)
+
+
 @router.callback_query(F.data.startswith("adm:admdel:"))
+async def cb_adm_del_confirm(cq: CallbackQuery):
+    uid = int(cq.data.split(":")[2])
+    async with dbmod.db() as conn:
+        if not await auth.is_superadmin(conn, cq.from_user.id):
+            await cq.answer("Только для суперадмина", show_alert=True)
+            return
+        if uid == cq.from_user.id:
+            await cq.answer("Нельзя удалить себя", show_alert=True)
+            return
+        if uid in config.ADMIN_IDS:
+            await cq.answer("Этот суперадмин задан в .env (ADMIN_IDS)", show_alert=True)
+            return
+        row = await admins_repo.get_admin(conn, uid)
+    if not row:
+        await cq.answer("Админ не найден", show_alert=True)
+        return
+    name = row["name"] or row["username"] or str(uid)
+    await cq.answer()
+    await cq.message.edit_text(
+        f"🗑 <b>Удалить администратора?</b>\n\n"
+        f"👤 <b>{name}</b>\nTelegram ID: <code>{uid}</code>\n\n"
+        "После удаления он потеряет доступ к боту.",
+        reply_markup=adm_kb.confirm_delete(
+            yes_cb=f"adm:admdelok:{uid}", no_cb=f"adm:adminfo:{uid}"))
+
+
+@router.callback_query(F.data.startswith("adm:admdelok:"))
 async def cb_adm_del(cq: CallbackQuery):
     uid = int(cq.data.split(":")[2])
     async with dbmod.db() as conn:
@@ -164,4 +238,5 @@ async def cb_adm_del(cq: CallbackQuery):
         await admins_repo.deactivate_admin(conn, uid)
         rows = await admins_repo.list_admins(conn)
     await cq.answer("Удалён")
-    await cq.message.edit_text("<b>Администраторы</b>", reply_markup=adm_kb.admins_list(rows))
+    await cq.message.edit_text("<b>Администраторы</b>\n✅ Удалён.",
+                               reply_markup=adm_kb.admins_list(rows))

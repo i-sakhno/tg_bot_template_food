@@ -7,7 +7,7 @@ from database import db as dbmod
 from database.repositories import locations as loc_repo
 from database.repositories import menu as menu_repo
 from keyboards import admin as adm_kb
-from services import auth
+from services import auth, pricing
 from states.states import AdminMenu
 
 router = Router()
@@ -22,6 +22,23 @@ ENTITIES = {
 
 def parse_scope(s):
     return None if s == "common" else int(s)
+
+
+def _current_value(row, field):
+    """Отображаемое текущее значение поля для подсказки при редактировании."""
+    try:
+        v = row[field]
+    except (KeyError, IndexError):
+        return None
+    if field in ("price", "price_surcharge"):
+        return pricing.money(v)
+    if field == "grams":
+        return f"{v} г"
+    if field == "prep_seconds":
+        return f"{v} сек"
+    if v in (None, ""):
+        return "—"
+    return str(v)
 
 
 async def _menu_scopes_for(conn, user_id):
@@ -144,6 +161,25 @@ async def cb_edit(cq: CallbackQuery, state: FSMContext):
 
 
 @router.callback_query(F.data.startswith("adm:del:"))
+async def cb_del_confirm(cq: CallbackQuery):
+    parts = cq.data.split(":")
+    scope_str, ent, eid = parts[2], parts[3], int(parts[4])
+    scope = parse_scope(scope_str)
+    async with dbmod.db() as conn:
+        if not await _can_scope(conn, cq.from_user.id, scope):
+            await cq.answer("Нет доступа", show_alert=True)
+            return
+        row = await menu_repo.get_entity(conn, ent, eid)
+    name = row["name"] if row else f"#{eid}"
+    await cq.answer()
+    await cq.message.edit_text(
+        f"🗑 <b>Удалить позицию?</b>\n\n{ENTITIES[ent]}: <b>{name}</b>",
+        reply_markup=adm_kb.confirm_delete(
+            yes_cb=f"adm:delok:{scope_str}:{ent}:{eid}",
+            no_cb=f"adm:ent:{scope_str}:{ent}"))
+
+
+@router.callback_query(F.data.startswith("adm:delok:"))
 async def cb_del(cq: CallbackQuery):
     parts = cq.data.split(":")
     scope_str, ent, eid = parts[2], parts[3], int(parts[4])
@@ -164,43 +200,64 @@ async def cb_del(cq: CallbackQuery):
 
 async def start_form(msg, state, ent, eid, scope_str, scope):
     steps = entity_steps(ent)
+    prompts = [s[1] for s in steps]
+    if eid is not None:
+        async with dbmod.db() as conn:
+            row = await menu_repo.get_entity(conn, ent, eid)
+        if row is not None:
+            prompts = []
+            for s in steps:
+                cur = _current_value(row, s[0])
+                prompts.append(s[1] if cur is None else f"{s[1]}\nСейчас: <b>{cur}</b>")
     await state.set_state(AdminMenu.waiting_value)
     await state.update_data(
         entity_type=ent,
         entity_id=eid,
         scope=scope_str,
         steps=[s[0] for s in steps],
-        prompts=[s[1] for s in steps],
+        prompts=prompts,
         kinds=[s[2] for s in steps],
         step_index=0,
-        data={"location_id": scope},
+        fields={"location_id": scope},
     )
-    header = f"✏️ Редактирование: <b>{ENTITIES[ent]}</b>" if eid is not None else f"➕ Добавление: <b>{ENTITIES[ent]}</b>"
+    header = (f"✏️ Редактирование: <b>{ENTITIES[ent]}</b>" if eid is not None
+              else f"➕ Добавление: <b>{ENTITIES[ent]}</b>")
     first = steps[0]
-    kb = adm_kb.category_kb() if first[2] == "category" else None
-    await msg.answer(header + "\n\n" + first[1], reply_markup=kb)
+    kb = adm_kb.category_kb() if first[2] == "category" else adm_kb.cancel_kb()
+    await msg.answer(header + "\n\n" + prompts[0], reply_markup=kb)
 
 
 @router.callback_query(AdminMenu.waiting_value, F.data.startswith("adm:cat:"))
 async def cb_cat(cq: CallbackQuery, state: FSMContext):
     cat = cq.data.split(":", 2)[2]
     data = await state.get_data()
-    collected = dict(data.get("data") or {})
+    collected = dict(data.get("fields") or {})
     collected["category"] = cat
-    await state.update_data(data=collected)
+    await state.update_data(fields=collected)
     await cq.answer()
     await advance_form(cq.message, state)
 
 
 @router.callback_query(AdminMenu.waiting_value, F.data == "adm:cancel")
 async def cb_cancel_form(cq: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    ent = data.get("entity_type")
+    scope_str = data.get("scope", "common")
     await state.clear()
     await cq.answer("Отменено")
     async with dbmod.db() as conn:
-        locs, is_super = await _menu_scopes_for(conn, cq.from_user.id)
-    await cq.message.edit_text(
-        "<b>Управление меню</b>",
-        reply_markup=adm_kb.menu_scopes(locs, include_common=is_super))
+        if ent:
+            scope = parse_scope(scope_str)
+            rows = await menu_repo.list_entity(conn, ent, scope)
+        else:
+            locs, is_super = await _menu_scopes_for(conn, cq.from_user.id)
+    if ent:
+        await cq.message.edit_text(f"<b>{ENTITIES[ent]}</b>",
+                                   reply_markup=adm_kb.entity_list(rows, ent, scope_str))
+    else:
+        await cq.message.edit_text(
+            "<b>Управление меню</b>",
+            reply_markup=adm_kb.menu_scopes(locs, include_common=is_super))
 
 
 @router.message(AdminMenu.waiting_value)
@@ -222,9 +279,9 @@ async def proc_value(message: Message, state: FSMContext):
     except ValueError:
         await message.answer("Введите корректное значение.")
         return
-    collected = dict(data.get("data") or {})
+    collected = dict(data.get("fields") or {})
     collected[field] = value
-    await state.update_data(data=collected)
+    await state.update_data(fields=collected)
     await advance_form(message, state)
 
 
@@ -236,15 +293,21 @@ async def advance_form(msg: Message, state: FSMContext):
     idx = data["step_index"] + 1
     if idx < len(steps):
         await state.update_data(step_index=idx)
-        kb = adm_kb.category_kb() if kinds[idx] == "category" else None
+        kb = adm_kb.category_kb() if kinds[idx] == "category" else adm_kb.cancel_kb()
         await msg.answer(prompts[idx], reply_markup=kb)
         return
     ent = data["entity_type"]
     eid = data["entity_id"]
     scope_str = data.get("scope", "common")
-    collected = data["data"]
+    scope = parse_scope(scope_str)
+    collected = data["fields"]
     async with dbmod.db() as conn:
         await menu_repo.save_entity(conn, ent, collected, eid)
+        rows = await menu_repo.list_entity(conn, ent, scope)
     await state.clear()
-    await msg.answer("✅ Сохранено.", reply_markup=adm_kb.menu_entities(scope_str))
+    name = collected.get("name") or ""
+    note = f"✅ Сохранено: «{name}»" if name else "✅ Сохранено."
+    await msg.answer(
+        f"{note}\n\n<b>{ENTITIES[ent]}</b>",
+        reply_markup=adm_kb.entity_list(rows, ent, scope_str))
 

@@ -74,7 +74,7 @@ python bot.py
 - Номер заказа `code` — дневной `seq` в разрезе точки (001, 002, ...).
 - callback_data — строковые префиксы:
   - клиент: `cat:`, `sz:`, `sh:`, `shinfo:`, `ad:`, `ad_ok`, `prod:`, `cart`,
-    `clear`, `checkout`, `confirm`, `cancel_checkout`, `home`, `client:home`,
+    `clear`, `checkout`, `confirm`, `cancel_checkout`, `home`,
     `menu`, `wait`, `orders`, `choose_loc`, `setloc:<id>`.
   - админ: `adm:list`, `adm:menu`, `adm:m:<scope>`, `adm:ent:<scope>:<ent>`,
     `adm:add:<scope>:<ent>`, `adm:edit:<scope>:<ent>:<id>`,
