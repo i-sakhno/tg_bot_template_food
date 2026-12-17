@@ -16,14 +16,14 @@ async def next_code(conn, now, location_id=None):
 
 
 async def create_order(conn, user_id, username, client_name, client_phone, items, total, work,
-                       code, location_id=None, phone_order=0):
+                       code, location_id=None, source="telegram"):
     cur = await conn.execute(
         "INSERT INTO orders(code, user_id, username, client_name, client_phone, items, total, "
-        "work, status, created_at, location_id, phone_order) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)",
+        "work, status, created_at, location_id, phone_order, source) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)",
         (code, user_id, username, client_name, client_phone,
          json.dumps(items, ensure_ascii=False), total, work, time.time(),
-         location_id, int(bool(phone_order))),
+         location_id, 0 if source == "telegram" else 1, source),
     )
     return cur.lastrowid
 
@@ -84,6 +84,18 @@ async def list_by_user(conn, user_id, since=None, limit=10):
     else:
         cur = await conn.execute(
             "SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))
+    return await cur.fetchall()
+
+
+async def list_for_period(conn, since, until, location_ids):
+    """Заказы за период [since, until) по списку точек (для отчётов)."""
+    if not location_ids:
+        return []
+    loc_ph = ",".join("?" for _ in location_ids)
+    cur = await conn.execute(
+        f"SELECT * FROM orders WHERE created_at >= ? AND created_at < ? "
+        f"AND location_id IN ({loc_ph}) ORDER BY created_at, id",
+        [since, until] + list(location_ids))
     return await cur.fetchall()
 
 

@@ -16,6 +16,8 @@ def queue_nav(is_superadmin=False):
         [("🔄 Обновить", "adm:list")],
         [("📝 Меню", "adm:menu")],
         [("📞 Заказ по телефону", "adm:phone")],
+        [("🏪 Заказ офлайн", "adm:offline")],
+        [("📊 Закрыть рабочий день", "adm:closeday")],
     ]
     if is_superadmin:
         rows.append([("📍 Точки", "adm:locations")])
@@ -133,6 +135,12 @@ _CAT_LABELS = {"fries": "🍟 Картофель фри", "drink": "🥤 Нап�
 
 def phone_locations(locations):
     kb = [[(f"📍 {r['name']}", f"adm:phone_loc:{r['id']}")] for r in locations]
+    kb.append([("← К очереди", "adm:list")])
+    return ikb(kb)
+
+
+def offline_locations(locations):
+    kb = [[(f"📍 {r['name']}", f"adm:offline_loc:{r['id']}")] for r in locations]
     kb.append([("← К очереди", "adm:list")])
     return ikb(kb)
 

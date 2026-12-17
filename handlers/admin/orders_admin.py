@@ -5,13 +5,13 @@ import time
 from aiogram import Router, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, BufferedInputFile
 
 from database import db as dbmod
 from database.repositories import locations as loc_repo
 from database.repositories import orders as orders_repo
 from keyboards import admin as adm_kb
-from services import auth, pricing, queue as queue_service, notifications
+from services import auth, pricing, queue as queue_service, notifications, stats
 
 router = Router()
 
@@ -97,18 +97,92 @@ async def queue_payload(conn, user_id):
         loc = loc_by_id.get(o["location_id"])
         loc_tag = f"📍 {loc['name']}\n" if loc and len(locs) > 1 else ""
         who = f" · 👤 {o['client_name']}" if o["client_name"] else ""
-        phone = " · ☎️ по телефону" if o["phone_order"] else ""
+        phone = {"phone": " · ☎️ по телефону",
+                 "offline": " · 🏪 офлайн"}.get(stats.order_source(o), "")
         lines.append(f"{loc_tag}<b>#{o['code']}</b> {status}{left}\n"
                      f"{'; '.join(pricing.item_name(i) for i in items)} · "
                      f"{pricing.money(o['total'])}{who}{phone}")
+        details_btn = (f"👁 Детали #{o['code']}", f"adm:orderinfo:{o['id']}")
         if o["status"] == "new":
-            kb_rows.append([(f"#{o['code']} взять в работу", f"adm:start:{o['id']}")])
+            kb_rows.append([details_btn, (f"#{o['code']} взять в работу", f"adm:start:{o['id']}")])
         elif o["status"] == "cooking":
-            kb_rows.append([(f"#{o['code']} готово", f"adm:ready:{o['id']}")])
+            kb_rows.append([details_btn, (f"#{o['code']} готово", f"adm:ready:{o['id']}")])
         elif o["status"] == "ready":
-            kb_rows.append([(f"#{o['code']} выдано", f"adm:done:{o['id']}")])
+            kb_rows.append([details_btn, (f"#{o['code']} выдано", f"adm:done:{o['id']}")])
     kb_rows.extend(adm_kb.queue_nav(is_super))
     return "\n\n".join(lines), adm_kb.ikb(kb_rows)
+
+
+_SOURCE_LABELS = {"telegram": "📱 Telegram", "phone": "☎️ По телефону", "offline": "🏪 Офлайн"}
+
+
+def _order_details_text(o, loc):
+    """Текст карточки «Детали заказа»."""
+    items = json.loads(o["items"])
+    status = queue_service.STATUS.get(o["status"], o["status"])
+    lines = [f"<b>Заказ #{o['code']}</b> — {status}"]
+    if loc:
+        lines.append(f"📍 Точка: <b>{loc['name']}</b>")
+    src = stats.order_source(o)
+    lines.append(f"Источник: {_SOURCE_LABELS.get(src, src)}")
+    if o["client_name"]:
+        lines.append(f"👤 Имя: <b>{o['client_name']}</b>")
+    if o["client_phone"]:
+        lines.append(f"☎️ Телефон: <b>{o['client_phone']}</b>")
+    lines.append("")
+    lines.append("<b>Состав:</b>")
+    for i, it in enumerate(items, 1):
+        lines.append(f"{i}. {pricing.item_name(it)} — {pricing.money(pricing.item_price(it))}")
+    lines.append("")
+    lines.append(f"Итого: <b>{pricing.money(o['total'])}</b>")
+    lines.append(f"Создан: {time.strftime('%d.%m.%Y %H:%M', time.localtime(o['created_at']))}")
+    return "\n".join(lines)
+
+
+@router.callback_query(F.data.startswith("adm:orderinfo:"))
+async def cb_order_info(cq: CallbackQuery):
+    order_id = int(cq.data.split(":")[2])
+    async with dbmod.db() as conn:
+        if not await auth.is_admin(conn, cq.from_user.id):
+            await cq.answer("Только для персонала", show_alert=True)
+            return
+        o = await orders_repo.get_order(conn, order_id)
+        if not o:
+            await cq.answer("Заказ не найден", show_alert=True)
+            return
+        if o["location_id"] is not None and not await auth.can_access_location(
+                conn, cq.from_user.id, o["location_id"]):
+            await cq.answer("Нет доступа к этой точке", show_alert=True)
+            return
+        loc = await loc_repo.get_location(conn, o["location_id"]) if o["location_id"] else None
+    await cq.answer()
+    await cq.message.edit_text(_order_details_text(o, loc),
+                               reply_markup=adm_kb.ikb([[("← К очереди", "adm:list")]]))
+
+
+@router.callback_query(F.data == "adm:closeday")
+async def cb_close_day(cq: CallbackQuery):
+    now = time.time()
+    tm = time.localtime(now)
+    start = time.mktime((tm.tm_year, tm.tm_mon, tm.tm_mday, 0, 0, 0, 0, 0, -1))
+    end = start + 86400
+    async with dbmod.db() as conn:
+        if not await auth.is_admin(conn, cq.from_user.id):
+            await cq.answer("Только для персонала", show_alert=True)
+            return
+        locs = await _allowed_locations(conn, cq.from_user.id)
+        loc_ids = [l["id"] for l in locs]
+        rows = await orders_repo.list_for_period(conn, start, end, loc_ids)
+    await cq.answer()
+    if not rows:
+        await cq.message.answer("📊 За сегодня заказов ещё нет.")
+        return
+    loc_by_id = {l["id"]: l for l in locs}
+    stat = stats.build_day_stats(rows)
+    summary = stats.summary_text(stat, now)
+    doc = BufferedInputFile(stats.build_csv(rows, loc_by_id),
+                            filename=f"otchet_{time.strftime('%Y-%m-%d', tm)}.csv")
+    await cq.message.answer_document(doc, caption=summary)
 
 
 @router.callback_query(F.data.startswith("adm:start:"))
@@ -158,7 +232,7 @@ async def _set_status(cq, order_id, status):
         text = f"✅ Заказ <b>#{order['code']}</b> готов!\n\nЗабирайте на кассе. Сумма: {pricing.money(order['total'])}"
     else:
         text = f"✔️ Заказ <b>#{order['code']}</b> выдан. Приятного аппетита!"
-    # Заказ по телефону создан админом — клиенту в Telegram писать некому.
-    if not order["phone_order"]:
+    # Заказ по телефону/офлайн создан админом — клиенту в Telegram писать некому.
+    if stats.order_source(order) == "telegram":
         await notifications.notify_client(cq.bot, order["user_id"], text)
     await render_queue(cq)

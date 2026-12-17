@@ -54,11 +54,14 @@ python bot.py
   location_id)
 - `orders` — заказы (code, user_id, username, client_name, client_phone,
   items[json], total, work, status, created_at, started_at, ready_at, done_at,
-  location_id, phone_order)
+  location_id, source['telegram'|'phone'|'offline'], phone_order[устар.])
 - `carts` — корзина (user_id PK, items[json], updated_at, location_id)
 - `kv` — key-value (счётчики, seq дня)
 
 Статусы заказа: `new → cooking → ready → done`, отдельно `canceled`.
+
+Источник заказа (`orders.source`): `telegram` (бот), `phone` (заказ по телефону),
+`offline` (заказ офлайн/у кассы). Колонка `phone_order` — устаревшая (совместимость).
 
 `location_id IS NULL` в таблицах меню = позиция «общая для всех точек».
 Иначе позиция относится к конкретной точке.
@@ -79,9 +82,10 @@ python bot.py
   - админ: `adm:list`, `adm:menu`, `adm:m:<scope>`, `adm:ent:<scope>:<ent>`,
     `adm:add:<scope>:<ent>`, `adm:edit:<scope>:<ent>:<id>`,
     `adm:del:<scope>:<ent>:<id>`, `adm:cat:<cat>`, `adm:cancel`,
-    `adm:start:<id>`, `adm:ready:<id>`, `adm:done:<id>`, `adm:locations`,
-    `adm:loc*`, `adm:admins`, `adm:inv*`, `adm:phone*`.
-  - заказ по телефону: префикс `po:` (`po:cat:shawarma`, `po:sz:<id>`,
+    `adm:start:<id>`, `adm:ready:<id>`, `adm:done:<id>`, `adm:orderinfo:<id>`,
+    `adm:locations`, `adm:loc*`, `adm:admins`, `adm:inv*`, `adm:phone*`,
+    `adm:offline*`, `adm:closeday`.
+  - заказ по телефону/офлайн: префикс `po:` (`po:cat:shawarma`, `po:sz:<id>`,
     `po:sh:<id>`, `po:ad:<id>`, `po:ad_ok`, `po:prod:<id>`, `po:done`,
     `po:cancel`).
 - `carts.location_id` хранит выбранную клиентом точку между сообщениями

@@ -96,7 +96,8 @@ CREATE TABLE IF NOT EXISTS orders (
     ready_at REAL,
     done_at REAL,
     location_id INTEGER,
-    phone_order INTEGER NOT NULL DEFAULT 0
+    phone_order INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'telegram'
 );
 CREATE TABLE IF NOT EXISTS carts (
     user_id INTEGER PRIMARY KEY,
@@ -171,15 +172,20 @@ async def init_db():
 
     # Миграции для уже существующих БД: добавляем недостающие колонки.
     cols = await _columns(conn, "orders")
+    had_source = "source" in cols
     for col, ddl in (
         ("client_name", "TEXT"),
         ("client_phone", "TEXT"),
         ("done_at", "REAL"),
         ("location_id", "INTEGER"),
         ("phone_order", "INTEGER NOT NULL DEFAULT 0"),
+        ("source", "TEXT NOT NULL DEFAULT 'telegram'"),
     ):
         if col not in cols:
             await conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
+    if not had_source:
+        # Заказы, оформленные по телефону до появления колонки source.
+        await conn.execute("UPDATE orders SET source='phone' WHERE phone_order=1")
 
     for table in ("sizes", "shawarmas", "addons", "products"):
         cols = await _columns(conn, table)
