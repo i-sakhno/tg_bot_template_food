@@ -30,7 +30,7 @@ class AdminInvite(StatesGroup):
 
 
 class PhoneOrder(StatesGroup):
-    """Заказ по телефону: сборка → имя → телефон → подтверждение."""
+    """Оформление заказа персоналом: сборка → имя (опц.) → телефон (опц.) → подтверждение."""
     building = State()
     waiting_name = State()
     waiting_phone = State()

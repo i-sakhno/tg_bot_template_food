@@ -1,4 +1,4 @@
-"""Админ: приём заказа по телефону."""
+"""Админ: оформление заказа вручную (по телефону или у кассы)."""
 import time
 
 from aiogram import Router, F
@@ -19,13 +19,13 @@ router = Router()
 CAT_LABELS = {"fries": "Картофель фри", "drink": "Напитки", "other": "Другое"}
 
 
-def _order_title(mode="phone"):
-    return "🏪 <b>Заказ офлайн</b>" if mode == "offline" else "➕ <b>Заказ по телефону</b>"
+def _order_title():
+    return "🧾 <b>Оформить заказ</b>"
 
 
-def _po_header(loc, items, mode="phone"):
+def _po_header(loc, items):
     loc_name = loc["name"] if loc else "—"
-    head = f"{_order_title(mode)}\n📍 Точка: <b>{loc_name}</b>\n"
+    head = f"{_order_title()}\n📍 Точка: <b>{loc_name}</b>\n"
     if items:
         lines = "\n".join(f"• {pricing.item_name(it)} — {pricing.money(pricing.item_price(it))}"
                           for it in items)
@@ -34,17 +34,17 @@ def _po_header(loc, items, mode="phone"):
     return head + "\n"
 
 
-async def _begin(msg, state, loc, mode="phone"):
+async def _begin(msg, state, loc):
     await state.set_state(PhoneOrder.building)
     await state.update_data(location_id=loc["id"], items=[], size_id=None,
-                            shawarma_id=None, addons=[], mode=mode)
+                            shawarma_id=None, addons=[])
     async with dbmod.db() as conn:
         codes = await menu_repo.list_categories(conn)
-    await msg.edit_text(_po_header(loc, [], mode) + "Что добавить в заказ?",
+    await msg.edit_text(_po_header(loc, []) + "Что добавить в заказ?",
                         reply_markup=adm_kb.po_categories(codes))
 
 
-async def _start_order(cq: CallbackQuery, state: FSMContext, mode: str):
+async def _start_order(cq: CallbackQuery, state: FSMContext):
     async with dbmod.db() as conn:
         if not await auth.is_admin(conn, cq.from_user.id):
             await cq.answer("Только для персонала", show_alert=True)
@@ -56,27 +56,18 @@ async def _start_order(cq: CallbackQuery, state: FSMContext, mode: str):
         return
     await cq.answer()
     if len(locs) == 1:
-        await _begin(cq.message, state, locs[0], mode=mode)
+        await _begin(cq.message, state, locs[0])
         return
-    if mode == "offline":
-        await cq.message.edit_text("📍 <b>Выберите точку</b> для заказа офлайн:",
-                                   reply_markup=adm_kb.offline_locations(locs))
-    else:
-        await cq.message.edit_text("📍 <b>Выберите точку</b> для заказа по телефону:",
-                                   reply_markup=adm_kb.phone_locations(locs))
+    await cq.message.edit_text("📍 <b>Выберите точку</b> для заказа:",
+                               reply_markup=adm_kb.order_locations(locs))
 
 
-@router.callback_query(F.data == "adm:phone")
-async def cb_phone_start(cq: CallbackQuery, state: FSMContext):
-    await _start_order(cq, state, "phone")
+@router.callback_query(F.data == "adm:order")
+async def cb_order_start(cq: CallbackQuery, state: FSMContext):
+    await _start_order(cq, state)
 
 
-@router.callback_query(F.data == "adm:offline")
-async def cb_offline_start(cq: CallbackQuery, state: FSMContext):
-    await _start_order(cq, state, "offline")
-
-
-async def _select_loc(cq: CallbackQuery, state: FSMContext, mode: str):
+async def _select_loc(cq: CallbackQuery, state: FSMContext):
     loc_id = int(cq.data.split(":")[2])
     async with dbmod.db() as conn:
         if not await auth.is_admin(conn, cq.from_user.id):
@@ -90,17 +81,12 @@ async def _select_loc(cq: CallbackQuery, state: FSMContext, mode: str):
         await cq.answer("Точка не найдена", show_alert=True)
         return
     await cq.answer()
-    await _begin(cq.message, state, loc, mode=mode)
+    await _begin(cq.message, state, loc)
 
 
-@router.callback_query(F.data.startswith("adm:phone_loc:"))
-async def cb_phone_loc(cq: CallbackQuery, state: FSMContext):
-    await _select_loc(cq, state, "phone")
-
-
-@router.callback_query(F.data.startswith("adm:offline_loc:"))
-async def cb_offline_loc(cq: CallbackQuery, state: FSMContext):
-    await _select_loc(cq, state, "offline")
+@router.callback_query(F.data.startswith("adm:order_loc:"))
+async def cb_order_loc(cq: CallbackQuery, state: FSMContext):
+    await _select_loc(cq, state)
 
 
 @router.callback_query(PhoneOrder.building, F.data == "po:home")
@@ -108,12 +94,11 @@ async def cb_po_home(cq: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     loc_id = data.get("location_id")
     items = list(data.get("items") or [])
-    mode = data.get("mode", "phone")
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
         codes = await menu_repo.list_categories(conn)
     await cq.answer()
-    await cq.message.edit_text(_po_header(loc, items, mode) + "Что добавить в заказ?",
+    await cq.message.edit_text(_po_header(loc, items) + "Что добавить в заказ?",
                                reply_markup=adm_kb.po_categories(codes))
 
 
@@ -130,7 +115,6 @@ async def cb_po_cat(cq: CallbackQuery, state: FSMContext):
     cat = cq.data.split(":", 2)[2]
     data = await state.get_data()
     loc_id = data.get("location_id")
-    mode = data.get("mode", "phone")
     await cq.answer()
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
@@ -141,7 +125,7 @@ async def cb_po_cat(cq: CallbackQuery, state: FSMContext):
     if cat == "shawarma":
         await state.update_data(size_id=None, shawarma_id=None, addons=[])
         await cq.message.edit_text(
-            _po_header(loc, data.get("items") or [], mode) + "<b>Выберите размер</b>",
+            _po_header(loc, data.get("items") or []) + "<b>Выберите размер</b>",
             reply_markup=adm_kb.po_sizes(sizes))
         return
     title = CAT_LABELS.get(cat, "Меню")
@@ -151,7 +135,7 @@ async def cb_po_cat(cq: CallbackQuery, state: FSMContext):
             reply_markup=adm_kb.ikb([[("← Назад", "po:home")],
                                      [("❌ Отмена", "po:cancel")]]))
         return
-    await cq.message.edit_text(f"{_order_title(mode)}\n\n<b>{title}</b>",
+    await cq.message.edit_text(f"{_order_title()}\n\n<b>{title}</b>",
                                reply_markup=adm_kb.po_products(products))
 
 
@@ -168,9 +152,8 @@ async def cb_po_sz(cq: CallbackQuery, state: FSMContext):
         return
     await cq.answer()
     await state.update_data(size_id=size_id, shawarma_id=None, addons=[])
-    mode = data.get("mode", "phone")
     await cq.message.edit_text(
-        f"{_order_title(mode)}\n<b>{size['name']}</b>\n\n<b>Какая шаурма?</b>",
+        f"{_order_title()}\n<b>{size['name']}</b>\n\n<b>Какая шаурма?</b>",
         reply_markup=adm_kb.po_shawarmas(shawarmas, size["price"]))
 
 
@@ -193,11 +176,10 @@ async def cb_po_sh(cq: CallbackQuery, state: FSMContext):
 
 async def _po_show_addons(cq, state, size, sh, addons):
     data = await state.get_data()
-    mode = data.get("mode", "phone")
     chosen = list(data.get("addons") or [])
     chosen_rows = [a for a in addons if a["id"] in chosen]
     total = size["price"] + sh["price_surcharge"] + sum(a["price"] for a in chosen_rows)
-    text = (f"{_order_title(mode)}\n"
+    text = (f"{_order_title()}\n"
             f"<b>{size['name'].split(' · ')[0]} · {sh['name']}</b>\n"
             f"Состав: {sh['description'] or '—'}\nИтого: <b>{pricing.money(total)}</b>\n\n"
             "<b>Добавки</b> — можно несколько:")
@@ -265,15 +247,14 @@ async def _show_po_cart(cq, state):
     data = await state.get_data()
     loc_id = data.get("location_id")
     items = list(data.get("items") or [])
-    mode = data.get("mode", "phone")
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
         codes = await menu_repo.list_categories(conn)
     if items:
-        await cq.message.edit_text(_po_header(loc, items, mode),
+        await cq.message.edit_text(_po_header(loc, items),
                                    reply_markup=adm_kb.po_after_add())
     else:
-        await cq.message.edit_text(_po_header(loc, items, mode) + "Заказ пока пуст. Что добавить?",
+        await cq.message.edit_text(_po_header(loc, items) + "Заказ пока пуст. Что добавить?",
                                    reply_markup=adm_kb.po_categories(codes))
 
 
@@ -281,19 +262,18 @@ async def _show_po_confirm(msg, state, edit=False):
     data = await state.get_data()
     items = data.get("items") or []
     loc_id = data.get("location_id")
-    mode = data.get("mode", "phone")
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
     lines = "\n".join(f"{i}. {pricing.item_name(it)}" for i, it in enumerate(items, 1))
     total = pricing.order_price(items)
-    title = "Проверьте заказ (офлайн)" if mode == "offline" else "Проверьте заказ (по телефону)"
-    text = (f"<b>{title}</b>\n\n{lines}\n\n"
+    text = (f"<b>Проверьте заказ</b>\n\n{lines}\n\n"
             f"Итого: <b>{pricing.money(total)}</b>\n"
-            f"📍 Точка: <b>{loc['name'] if loc else '—'}</b>\n\n")
-    if mode != "offline":
-        text += (f"Имя: <b>{data.get('client_name', '')}</b>\n"
-                 f"Телефон: <b>{data.get('client_phone', '')}</b>\n\n")
-    text += "Подтвердить?"
+            f"📍 Точка: <b>{loc['name'] if loc else '—'}</b>\n")
+    if data.get("client_name"):
+        text += f"Имя: <b>{data['client_name']}</b>\n"
+    if data.get("client_phone"):
+        text += f"Телефон: <b>{data['client_phone']}</b>\n"
+    text += "\nПодтвердить?"
     if edit:
         await msg.edit_text(text, reply_markup=adm_kb.po_confirm())
     else:
@@ -307,12 +287,18 @@ async def cb_po_done(cq: CallbackQuery, state: FSMContext):
         await cq.answer("Заказ пуст — добавьте позиции", show_alert=True)
         return
     await cq.answer()
-    if data.get("mode", "phone") == "offline":
-        await state.set_state(PhoneOrder.waiting_confirm)
-        await _show_po_confirm(cq.message, state, edit=True)
-        return
     await state.set_state(PhoneOrder.waiting_name)
-    await cq.message.edit_text("Введите имя клиента (как к нему обращаться):")
+    await cq.message.edit_text("Введите имя клиента (или нажмите «Пропустить»):",
+                               reply_markup=adm_kb.po_skip("po:skip_name"))
+
+
+@router.callback_query(PhoneOrder.waiting_name, F.data == "po:skip_name")
+async def cb_po_skip_name(cq: CallbackQuery, state: FSMContext):
+    await cq.answer()
+    await state.update_data(client_name="")
+    await state.set_state(PhoneOrder.waiting_phone)
+    await cq.message.edit_text("Телефон клиента (или нажмите «Пропустить»):",
+                               reply_markup=adm_kb.po_skip("po:skip_phone"))
 
 
 @router.message(PhoneOrder.waiting_name)
@@ -328,7 +314,16 @@ async def proc_po_name(message: Message, state: FSMContext):
         return
     await state.update_data(client_name=name)
     await state.set_state(PhoneOrder.waiting_phone)
-    await message.answer("Телефон клиента (для связи):")
+    await message.answer("Телефон клиента (или нажмите «Пропустить»):",
+                         reply_markup=adm_kb.po_skip("po:skip_phone"))
+
+
+@router.callback_query(PhoneOrder.waiting_phone, F.data == "po:skip_phone")
+async def cb_po_skip_phone(cq: CallbackQuery, state: FSMContext):
+    await cq.answer()
+    await state.update_data(client_phone="")
+    await state.set_state(PhoneOrder.waiting_confirm)
+    await _show_po_confirm(cq.message, state, edit=True)
 
 
 @router.message(PhoneOrder.waiting_phone)
@@ -353,8 +348,6 @@ async def cb_po_confirm(cq: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     items = data.get("items") or []
     loc_id = data.get("location_id")
-    mode = data.get("mode", "phone")
-    source = "offline" if mode == "offline" else "phone"
     if not items:
         await cq.answer("Заказ пуст", show_alert=True)
         await state.clear()
@@ -372,13 +365,13 @@ async def cb_po_confirm(cq: CallbackQuery, state: FSMContext):
         code = await orders_repo.next_code(conn, now, loc_id)
         await orders_repo.create_order(
             conn, 0, None, data.get("client_name", ""), data.get("client_phone", ""),
-            items, total, 0, code, location_id=loc_id, source=source)
+            items, total, 0, code, location_id=loc_id, source="manual")
     await state.clear()
     summary = "; ".join(pricing.item_name(i) for i in items)
-    label = "офлайн" if source == "offline" else "по телефону"
     await cq.answer("Заказ создан")
     await cq.message.edit_text(
-        f"✅ <b>Заказ #{code} ({label}) принят</b>\n\n{summary}\n"
+        f"✅ <b>Заказ #{code} принят</b>\n\n{summary}\n"
         f"Сумма: <b>{pricing.money(total)}</b>\n📍 Точка: <b>{loc['name']}</b>\n\n"
-        f"📍 В очереди: <b>{pos}-й</b>\n⏱ Готовность примерно {pricing.fmt_time(eta)}",
+        f"📍 В очереди: <b>{pos}-й</b>\n"
+        "🔥 Мастер возьмёт заказ в работу и укажет время ожидания.",
         reply_markup=adm_kb.ikb([[("📋 Очередь заказов", "adm:list")]]))

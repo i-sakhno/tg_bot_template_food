@@ -8,8 +8,7 @@ from services import pricing
 
 SOURCE_LABELS = {
     "telegram": "📱 Telegram",
-    "phone": "☎️ Телефон",
-    "offline": "🏪 Офлайн",
+    "manual": "➕ Оформить заказ",
 }
 _STATUS_LABELS = {
     "new": "новый",
@@ -21,20 +20,27 @@ _STATUS_LABELS = {
 
 
 def order_source(o):
-    """Источник заказа: telegram / phone / offline (безопасно для старых строк)."""
+    """Источник заказа: telegram или manual (оформлен персоналом).
+
+    Старые значения phone/offline читаются как manual. Безопасно для старых строк.
+    """
     try:
         src = o["source"]
     except (KeyError, IndexError):
         src = None
     if src:
-        return src
-    return "phone" if o["phone_order"] else "telegram"
+        return "telegram" if src == "telegram" else "manual"
+    try:
+        legacy_phone_order = o["phone_order"]
+    except (KeyError, IndexError):
+        legacy_phone_order = 0
+    return "manual" if legacy_phone_order else "telegram"
 
 
 def build_day_stats(rows):
     """Агрегированная статистика по списку заказов за день."""
     active = [o for o in rows if o["status"] != "canceled"]
-    by_source = {k: {"count": 0, "revenue": 0.0} for k in ("telegram", "phone", "offline")}
+    by_source = {k: {"count": 0, "revenue": 0.0} for k in ("telegram", "manual")}
     client_keys = set()
     for o in active:
         src = order_source(o)
@@ -74,7 +80,7 @@ def summary_text(stats, now):
         lines.append(f"Отменённых: {stats['canceled']}")
     lines.append("")
     lines.append("<b>По источникам:</b>")
-    for key in ("telegram", "phone", "offline"):
+    for key in ("telegram", "manual"):
         s = stats["by_source"].get(key, {"count": 0, "revenue": 0.0})
         lines.append(f"{SOURCE_LABELS[key]}: {s['count']} · {pricing.money(s['revenue'])}")
     return "\n".join(lines)

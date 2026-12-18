@@ -54,15 +54,17 @@ python bot.py
   location_id)
 - `orders` — заказы (code, user_id, username, client_name, client_phone,
   items[json], total, work, status, created_at, started_at, ready_at, done_at,
-  location_id, eta_minutes, eta_at, source['telegram'|'phone'|'offline'],
+  location_id, eta_minutes, eta_at, source['telegram'|'manual'],
   phone_order[устар.])
 - `carts` — корзина (user_id PK, items[json], updated_at, location_id)
 - `kv` — key-value (счётчики, seq дня)
 
 Статусы заказа: `new → cooking → ready → done`, отдельно `canceled`.
 
-Источник заказа (`orders.source`): `telegram` (бот), `phone` (заказ по телефону),
-`offline` (заказ офлайн/у кассы). Колонка `phone_order` — устаревшая (совместимость).
+Источник заказа (`orders.source`): `telegram` (бот), `manual` (оформлен
+персоналом — по телефону или у кассы). Старые значения `phone`/`offline`
+читаются как `manual` (`services/stats.order_source`). Колонка `phone_order` —
+устаревшая (совместимость).
 
 `location_id IS NULL` в таблицах меню = позиция «общая для всех точек».
 Иначе позиция относится к конкретной точке.
@@ -84,11 +86,11 @@ python bot.py
     `adm:add:<scope>:<ent>`, `adm:edit:<scope>:<ent>:<id>`,
     `adm:del:<scope>:<ent>:<id>`, `adm:cat:<cat>`, `adm:cancel`,
     `adm:start:<id>`, `adm:ready:<id>`, `adm:done:<id>`, `adm:orderinfo:<id>`,
-    `adm:locations`, `adm:loc*`, `adm:admins`, `adm:inv*`, `adm:phone*`,
-    `adm:offline*`, `adm:closeday`.
-  - заказ по телефону/офлайн: префикс `po:` (`po:cat:shawarma`, `po:sz:<id>`,
+    `adm:locations`, `adm:loc*`, `adm:admins`, `adm:inv*`, `adm:order`,
+    `adm:order_loc:<id>`, `adm:closeday`.
+  - оформление заказа персоналом: префикс `po:` (`po:cat:shawarma`, `po:sz:<id>`,
     `po:sh:<id>`, `po:ad:<id>`, `po:ad_ok`, `po:prod:<id>`, `po:done`,
-    `po:cancel`).
+    `po:skip_name`, `po:skip_phone`, `po:confirm`, `po:home`, `po:cancel`).
 - `carts.location_id` хранит выбранную клиентом точку между сообщениями
   (FSM-хранилище в памяти, поэтому не используем его для долгого хранения).
 
@@ -97,7 +99,9 @@ python bot.py
   (размер→вид→добавки) / продукты → корзина → имя → телефон → подтверждение →
   заказ (номер + ETA очереди точки).
 - Админ: /start или /admin → очередь заказов доступных ему точек → статусы;
-  «📝 Меню» (выбор скоупа: общее / точка) — CRUD; «➕ Заказ по телефону»;
+  «📝 Меню» (выбор скоупа: общее / точка) — CRUD; «➕ Оформить заказ»
+  (единый поток для телефона и кассы: состав → имя (опц.) → телефон (опц.) →
+  подтверждение, источник `manual`);
   «📍 Точки» (суперадмин); «👥 Админы» (суперадмин); «🛒 Клиентский режим».
 - Добавление админов: инвайт-ссылка (`t.me/<бот>?start=join_<token>`) или
   вручную по Telegram ID / @username.

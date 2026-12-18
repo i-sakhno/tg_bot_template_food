@@ -15,8 +15,7 @@ def queue_nav(is_superadmin=False):
     rows = [
         [("🔄 Обновить", "adm:list")],
         [("📝 Меню", "adm:menu")],
-        [("📞 Заказ по телефону", "adm:phone")],
-        [("🏪 Заказ офлайн", "adm:offline")],
+        [("➕ Оформить заказ", "adm:order")],
         [("📊 Закрыть рабочий день", "adm:closeday")],
     ]
     if is_superadmin:
@@ -144,21 +143,20 @@ def invite_user_locations(locations):
     return ikb(kb)
 
 
-# --- заказ по телефону (префикс po:) ---
+# --- оформление заказа персоналом (префикс po:) ---
 
 _CAT_LABELS = {"fries": "🍟 Картофель фри", "drink": "🥤 Напитки", "other": "🍴 Другое"}
 
 
-def phone_locations(locations):
-    kb = [[(f"📍 {r['name']}", f"adm:phone_loc:{r['id']}")] for r in locations]
+def order_locations(locations):
+    kb = [[(f"📍 {r['name']}", f"adm:order_loc:{r['id']}")] for r in locations]
     kb.append([("← К очереди", "adm:list")])
     return ikb(kb)
 
 
-def offline_locations(locations):
-    kb = [[(f"📍 {r['name']}", f"adm:offline_loc:{r['id']}")] for r in locations]
-    kb.append([("← К очереди", "adm:list")])
-    return ikb(kb)
+def po_skip(cb):
+    """Кнопка «Пропустить» для необязательных шагов (имя/телефон)."""
+    return ikb([[("⏭ Пропустить", cb)]])
 
 
 def po_categories(category_codes):

@@ -84,11 +84,10 @@ async def queue_payload(conn, user_id):
         status = queue_service.STATUS[o["status"]]
         left = _eta_left_text(o, now) if o["status"] == "cooking" else ""
         who = f" · 👤 {o['client_name']}" if o["client_name"] else ""
-        phone = {"phone": " · ☎️ по телефону",
-                 "offline": " · 🏪 офлайн"}.get(stats.order_source(o), "")
+        source_mark = " · 🧾 оформил админ" if stats.order_source(o) == "manual" else ""
         lines.append(f"<b>#{o['code']}</b> {status}{left}\n"
                      f"{'; '.join(pricing.item_name(i) for i in items)} · "
-                     f"{pricing.money(o['total'])}{who}{phone}")
+                     f"{pricing.money(o['total'])}{who}{source_mark}")
         details_btn = (f"👁 Детали #{o['code']}", f"adm:orderinfo:{o['id']}")
         if o["status"] == "new":
             kb_rows.append([details_btn, (f"🔥 #{o['code']} взять в работу", f"adm:start:{o['id']}")])
@@ -100,15 +99,12 @@ async def queue_payload(conn, user_id):
     return "\n\n".join(lines), adm_kb.ikb(kb_rows)
 
 
-_SOURCE_LABELS = {"telegram": "📱 Telegram", "phone": "☎️ По телефону", "offline": "🏪 Офлайн"}
-
-
 def _order_details_text(o, now):
     items = json.loads(o["items"])
     status = queue_service.STATUS.get(o["status"], o["status"])
     lines = [f"<b>Заказ #{o['code']}</b> — {status}"]
     src = stats.order_source(o)
-    lines.append(f"Источник: {_SOURCE_LABELS.get(src, src)}")
+    lines.append(f"Источник: {stats.SOURCE_LABELS.get(src, src)}")
     if o["client_name"]:
         lines.append(f"👤 Имя: <b>{o['client_name']}</b>")
     if o["client_phone"]:
