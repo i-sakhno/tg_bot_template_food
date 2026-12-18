@@ -20,9 +20,17 @@ def queue_nav(is_superadmin=False):
         [("📊 Закрыть рабочий день", "adm:closeday")],
     ]
     if is_superadmin:
-        rows.append([("📍 Точки", "adm:locations")])
         rows.append([("👥 Админы", "adm:admins")])
     return rows
+
+
+def eta_picker(order_id):
+    """Сетка кнопок 3×2: через сколько минут заказ будет готов (выбирает мастер)."""
+    return ikb([
+        [(f"{m} мин", f"adm:eta:{order_id}:{m}") for m in (5, 10, 15)],
+        [(f"{m} мин", f"adm:eta:{order_id}:{m}") for m in (20, 25, 30)],
+        [("← Назад к очереди", "adm:list")],
+    ])
 
 
 # --- меню (скоуп: common или id точки) ---
@@ -37,21 +45,29 @@ def menu_scopes(locations, include_common=True):
     return ikb(kb)
 
 
-def menu_entities(scope):
+def menu_entities():
     return ikb([
-        [("📏 Размеры", f"adm:ent:{scope}:sizes")],
-        [("🥙 Виды шаурмы", f"adm:ent:{scope}:shawarmas")],
-        [("➕ Добавки", f"adm:ent:{scope}:addons")],
-        [("🍟 Напитки и фри", f"adm:ent:{scope}:products")],
-        [("← Назад к выбору меню", "adm:menu")],
+        [("📏 Размеры", "adm:ent:sizes")],
+        [("🥙 Виды шаурмы", "adm:ent:shawarmas")],
+        [("➕ Добавки", "adm:ent:addons")],
+        [("🍟 Напитки и фри", "adm:ent:products")],
+        [("← К очереди", "adm:list")],
     ])
 
 
-def entity_list(rows, ent, scope):
-    kb = [[(f"✏️ {r['name']}", f"adm:edit:{scope}:{ent}:{r['id']}"),
-           ("🗑", f"adm:del:{scope}:{ent}:{r['id']}")] for r in rows]
-    kb.append([("➕ Добавить", f"adm:add:{scope}:{ent}")])
-    kb.append([("← Назад", f"adm:m:{scope}")])
+def entity_list(rows, ent):
+    kb = []
+    for r in rows:
+        on = bool(r["active"])
+        mark = "" if on else "🚫 "
+        toggle = ("⏸ Выкл", f"adm:toggle:{ent}:{r['id']}") if on else ("▶️ Вкл", f"adm:toggle:{ent}:{r['id']}")
+        kb.append([
+            (f"✏️ {mark}{r['name']}", f"adm:edit:{ent}:{r['id']}"),
+            (toggle[0], toggle[1]),
+            ("🗑", f"adm:del:{ent}:{r['id']}"),
+        ])
+    kb.append([("➕ Добавить", f"adm:add:{ent}")])
+    kb.append([("← Назад", "adm:menu")])
     return ikb(kb)
 
 

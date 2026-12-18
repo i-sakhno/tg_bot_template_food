@@ -1,4 +1,8 @@
-"""Админ: очередь заказов и смена статусов (в работу → готово → выдано)."""
+"""Админ: очередь заказов и смена статусов (в работу → готово → выдано).
+
+При взятии заказа в работу мастер выбирает примерное время ожидания
+(5–30 минут) — клиент видит именно это время с обратным отсчётом.
+"""
 import json
 import time
 
@@ -37,14 +41,6 @@ async def cb_queue(cq: CallbackQuery):
     await render_queue(cq)
 
 
-async def _allowed_locations(conn, user_id):
-    loc_ids = set(await auth.allowed_locations(conn, user_id))
-    if not loc_ids:
-        return []
-    locs = await loc_repo.list_locations(conn)
-    return [r for r in locs if r["id"] in loc_ids]
-
-
 async def send_queue(message: Message):
     """Показать очередь новым сообщением (для /start и /admin)."""
     async with dbmod.db() as conn:
@@ -59,52 +55,43 @@ async def render_queue(cq: CallbackQuery):
     try:
         await cq.message.edit_text(text, reply_markup=markup)
     except TelegramBadRequest as e:
-        # «message is not modified» — очередь не изменилась, это не ошибка.
         if "message is not modified" not in str(e):
             raise
 
 
+def _eta_left_text(o, now):
+    """« · осталось ~X мин (до HH:MM)» по времени, которое указал мастер."""
+    left = queue_service.remaining(o, now)
+    if left is None:
+        return ""
+    t = queue_service.eta_at(o)
+    tail = f" (до {time.strftime('%H:%M', time.localtime(t))})" if t else ""
+    return f" · осталось {pricing.fmt_time(left)}{tail}"
+
+
 async def queue_payload(conn, user_id):
-    """Текст и клавиатура очереди для доступных админу точек."""
+    """Текст и клавиатура очереди (точка пока одна — все активные заказы)."""
     now = time.time()
     is_super = await auth.is_superadmin(conn, user_id)
-    locs = await _allowed_locations(conn, user_id)
-    loc_ids = [l["id"] for l in locs]
-    loc_by_id = {l["id"]: l for l in locs}
-    rows = await orders_repo.list_pending_for_locations(conn, loc_ids)
-
+    rows = await orders_repo.list_pending(conn)
     if not rows:
         return "Очередь пуста ✅", adm_kb.ikb(adm_kb.queue_nav(is_super))
-
-    # ETA считаем в разрезе точки — у каждой свои места на гриле.
-    active_by_loc = {}
-    for o in rows:
-        if o["status"] in queue_service.ACTIVE:
-            active_by_loc.setdefault(o["location_id"], []).append(o)
-    finish = {}
-    for lid, items in active_by_loc.items():
-        loc = loc_by_id.get(lid)
-        stations = loc["stations"] if loc else None
-        finish.update(queue_service.schedule(items, now, stations=stations)[2])
 
     lines = [f"<b>Очередь: {len(rows)}</b>"]
     kb_rows = []
     for o in rows:
         items = json.loads(o["items"])
         status = queue_service.STATUS[o["status"]]
-        left = "" if o["status"] == "ready" else " · " + pricing.fmt_time(
-            finish.get(o["id"], now) - now)
-        loc = loc_by_id.get(o["location_id"])
-        loc_tag = f"📍 {loc['name']}\n" if loc and len(locs) > 1 else ""
+        left = _eta_left_text(o, now) if o["status"] == "cooking" else ""
         who = f" · 👤 {o['client_name']}" if o["client_name"] else ""
         phone = {"phone": " · ☎️ по телефону",
                  "offline": " · 🏪 офлайн"}.get(stats.order_source(o), "")
-        lines.append(f"{loc_tag}<b>#{o['code']}</b> {status}{left}\n"
+        lines.append(f"<b>#{o['code']}</b> {status}{left}\n"
                      f"{'; '.join(pricing.item_name(i) for i in items)} · "
                      f"{pricing.money(o['total'])}{who}{phone}")
         details_btn = (f"👁 Детали #{o['code']}", f"adm:orderinfo:{o['id']}")
         if o["status"] == "new":
-            kb_rows.append([details_btn, (f"#{o['code']} взять в работу", f"adm:start:{o['id']}")])
+            kb_rows.append([details_btn, (f"🔥 #{o['code']} взять в работу", f"adm:start:{o['id']}")])
         elif o["status"] == "cooking":
             kb_rows.append([details_btn, (f"#{o['code']} готово", f"adm:ready:{o['id']}")])
         elif o["status"] == "ready":
@@ -116,19 +103,27 @@ async def queue_payload(conn, user_id):
 _SOURCE_LABELS = {"telegram": "📱 Telegram", "phone": "☎️ По телефону", "offline": "🏪 Офлайн"}
 
 
-def _order_details_text(o, loc):
-    """Текст карточки «Детали заказа»."""
+def _order_details_text(o, now):
     items = json.loads(o["items"])
     status = queue_service.STATUS.get(o["status"], o["status"])
     lines = [f"<b>Заказ #{o['code']}</b> — {status}"]
-    if loc:
-        lines.append(f"📍 Точка: <b>{loc['name']}</b>")
     src = stats.order_source(o)
     lines.append(f"Источник: {_SOURCE_LABELS.get(src, src)}")
     if o["client_name"]:
         lines.append(f"👤 Имя: <b>{o['client_name']}</b>")
     if o["client_phone"]:
         lines.append(f"☎️ Телефон: <b>{o['client_phone']}</b>")
+    if o["status"] == "cooking":
+        mins = queue_service.eta_minutes(o)
+        if mins:
+            left = queue_service.remaining(o, now)
+            t = queue_service.eta_at(o)
+            s = f"⏱ Ожидание (указал мастер): <b>{mins} мин</b>"
+            if left is not None:
+                s += f", осталось {pricing.fmt_time(left)}"
+            if t:
+                s += f" (до {time.strftime('%H:%M', time.localtime(t))})"
+            lines.append(s)
     lines.append("")
     lines.append("<b>Состав:</b>")
     for i, it in enumerate(items, 1):
@@ -142,21 +137,17 @@ def _order_details_text(o, loc):
 @router.callback_query(F.data.startswith("adm:orderinfo:"))
 async def cb_order_info(cq: CallbackQuery):
     order_id = int(cq.data.split(":")[2])
+    now = time.time()
     async with dbmod.db() as conn:
         if not await auth.is_admin(conn, cq.from_user.id):
             await cq.answer("Только для персонала", show_alert=True)
             return
         o = await orders_repo.get_order(conn, order_id)
-        if not o:
-            await cq.answer("Заказ не найден", show_alert=True)
-            return
-        if o["location_id"] is not None and not await auth.can_access_location(
-                conn, cq.from_user.id, o["location_id"]):
-            await cq.answer("Нет доступа к этой точке", show_alert=True)
-            return
-        loc = await loc_repo.get_location(conn, o["location_id"]) if o["location_id"] else None
+    if not o:
+        await cq.answer("Заказ не найден", show_alert=True)
+        return
     await cq.answer()
-    await cq.message.edit_text(_order_details_text(o, loc),
+    await cq.message.edit_text(_order_details_text(o, now),
                                reply_markup=adm_kb.ikb([[("← К очереди", "adm:list")]]))
 
 
@@ -170,7 +161,7 @@ async def cb_close_day(cq: CallbackQuery):
         if not await auth.is_admin(conn, cq.from_user.id):
             await cq.answer("Только для персонала", show_alert=True)
             return
-        locs = await _allowed_locations(conn, cq.from_user.id)
+        locs = await loc_repo.list_locations(conn, active_only=False)
         loc_ids = [l["id"] for l in locs]
         rows = await orders_repo.list_for_period(conn, start, end, loc_ids)
     await cq.answer()
@@ -187,7 +178,55 @@ async def cb_close_day(cq: CallbackQuery):
 
 @router.callback_query(F.data.startswith("adm:start:"))
 async def cb_start(cq: CallbackQuery):
-    await _set_status(cq, int(cq.data.split(":")[2]), "cooking")
+    """«Взять в работу» — сначала спрашиваем у мастера время ожидания."""
+    order_id = int(cq.data.split(":")[2])
+    async with dbmod.db() as conn:
+        if not await auth.is_admin(conn, cq.from_user.id):
+            await cq.answer("Только для персонала", show_alert=True)
+            return
+        o = await orders_repo.get_order(conn, order_id)
+    if not o:
+        await cq.answer("Заказ не найден", show_alert=True)
+        return
+    if o["status"] != "new":
+        await cq.answer("Статус уже обновлён", show_alert=True)
+        await render_queue(cq)
+        return
+    await cq.answer()
+    await cq.message.edit_text(
+        f"🔥 <b>Заказ #{o['code']}</b>\n\nЧерез сколько минут будет готов заказ?",
+        reply_markup=adm_kb.eta_picker(order_id))
+
+
+@router.callback_query(F.data.startswith("adm:eta:"))
+async def cb_eta(cq: CallbackQuery):
+    parts = cq.data.split(":")
+    order_id, minutes = int(parts[2]), int(parts[3])
+    if not (1 <= minutes <= 180):
+        await cq.answer("Некорректное время", show_alert=True)
+        return
+    now = time.time()
+    async with dbmod.db() as conn:
+        if not await auth.is_admin(conn, cq.from_user.id):
+            await cq.answer("Только для персонала", show_alert=True)
+            return
+        o = await orders_repo.get_order(conn, order_id)
+        if not o:
+            await cq.answer("Заказ не найден", show_alert=True)
+            return
+        if o["status"] != "new":
+            await cq.answer("Статус уже обновлён", show_alert=True)
+            await render_queue(cq)
+            return
+        await orders_repo.start_cooking(conn, order_id, now, minutes)
+    await cq.answer(f"В работе · {minutes} мин")
+    eta_at = now + minutes * 60
+    if stats.order_source(o) == "telegram":
+        text = (f"🔥 Заказ <b>#{o['code']}</b> готовится!\n\n"
+                f"Ожидайте примерно <b>{minutes} мин</b> "
+                f"(ориентировочно в {time.strftime('%H:%M', time.localtime(eta_at))}).")
+        await notifications.notify_client(cq.bot, o["user_id"], text)
+    await render_queue(cq)
 
 
 @router.callback_query(F.data.startswith("adm:ready:"))
@@ -212,11 +251,6 @@ async def _set_status(cq, order_id, status):
         if not o:
             await cq.answer("Заказ не найден", show_alert=True)
             return
-        if o["location_id"] is not None and not await auth.can_access_location(
-                conn, cq.from_user.id, o["location_id"]):
-            await cq.answer("Нет доступа к этой точке", show_alert=True)
-            return
-        # Защита от устаревших кнопок в старых уведомлениях: статус не откатывается назад.
         stale = seq.get(o["status"], 99) >= seq.get(status, 99)
         if not stale:
             await orders_repo.set_status(conn, order_id, status, time.time())
@@ -226,13 +260,10 @@ async def _set_status(cq, order_id, status):
         await render_queue(cq)
         return
     await cq.answer("Обновлено")
-    if status == "cooking":
-        text = f"🔥 Заказ <b>#{order['code']}</b> готовится! Ожидайте."
-    elif status == "ready":
+    if status == "ready":
         text = f"✅ Заказ <b>#{order['code']}</b> готов!\n\nЗабирайте на кассе. Сумма: {pricing.money(order['total'])}"
     else:
         text = f"✔️ Заказ <b>#{order['code']}</b> выдан. Приятного аппетита!"
-    # Заказ по телефону/офлайн создан админом — клиенту в Telegram писать некому.
     if stats.order_source(order) == "telegram":
         await notifications.notify_client(cq.bot, order["user_id"], text)
     await render_queue(cq)

@@ -24,7 +24,5 @@ ADMIN_IDS = {int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").sp
 DB_PATH = os.environ.get("DB_PATH", "").strip() or os.path.join(DATA_DIR, "shawarma.db")
 if not os.path.isabs(DB_PATH):
     DB_PATH = os.path.join(BASE_DIR, DB_PATH)
-STATIONS = int(os.environ.get("STATIONS", "2"))       # сколько заказов готовят одновременно
-OVERHEAD = int(os.environ.get("OVERHEAD", "60"))      # секунд на упаковку/выдачу заказа
 CURRENCY = os.environ.get("CURRENCY", "BYN")
 SHOP_NAME = os.environ.get("SHOP_NAME", "Шаурма у шефа")

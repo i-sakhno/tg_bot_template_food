@@ -35,6 +35,10 @@ async def cb_inv_link(cq: CallbackQuery):
             await cq.answer("Только для суперадмина", show_alert=True)
             return
         locs = await loc_repo.list_locations(conn)
+        token = await invites_repo.create_invite(
+            conn, cq.from_user.id, [r["id"] for r in locs], ttl_hours=24)
+    me = await cq.bot.get_me()
+    link = f"https://t.me/{me.username}?start=join_{token}"
     await cq.answer()
     await cq.message.edit_text(
         "<b>Инвайт-ссылка</b>\nВыберите точку для нового администратора:",
@@ -80,10 +84,6 @@ async def cb_admin_by_id(cq: CallbackQuery, state: FSMContext):
 
 @router.message(AdminInvite.waiting_value)
 async def proc_admin_input(message: Message, state: FSMContext):
-    data = await state.get_data()
-    if data.get("stage", "await_user") != "await_user":
-        await message.answer("Выберите точку кнопкой выше или нажмите «Отмена».")
-        return
     raw = (message.text or "").strip()
     user_id = None
     name = ""
@@ -104,10 +104,14 @@ async def proc_admin_input(message: Message, state: FSMContext):
             await message.answer("Введите числовой Telegram ID или @username:")
             return
         user_id = int(digits)
-    await state.update_data(stage="await_location", cand_user_id=user_id,
-                            cand_name=name, cand_username=username)
     async with dbmod.db() as conn:
-        locs = await loc_repo.list_locations(conn)
+        if not await auth.is_superadmin(conn, message.from_user.id):
+            await message.answer("Только для суперадмина.")
+            await state.clear()
+            return
+        await admins_repo.add_admin(conn, user_id, name=name, username=username,
+                                    is_superadmin=0, location_ids=None)
+        rows = await admins_repo.list_admins(conn)
     await message.answer(
         f"Пользователь: <b>{name or username or user_id}</b> (ID {user_id})\n"
         "Выберите точку, к которой привязать администратора:",
@@ -155,16 +159,8 @@ async def _render_admin_card(conn, uid):
     row = await admins_repo.get_admin(conn, uid)
     if not row:
         return None, None
-    loc_ids = set(await admins_repo.admin_location_ids(conn, uid))
-    locs = await loc_repo.list_locations(conn, active_only=False)
     is_super = bool(row["is_superadmin"])
-    if is_super:
-        role = "👑 Суперадмин"
-        loc_line = "все точки"
-    else:
-        role = "👤 Администратор"
-        loc_line = (", ".join(r["name"] for r in locs if r["id"] in loc_ids)
-                    or "— (точки не привязаны)")
+    role = "👑 Суперадмин" if is_super else "👤 Администратор"
     username = f"@{row['username']}" if row["username"] else "—"
     created = (time.strftime("%d.%m.%Y %H:%M", time.localtime(row["created_at"]))
                if row["created_at"] else "—")

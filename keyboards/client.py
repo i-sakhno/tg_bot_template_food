@@ -5,11 +5,10 @@ from . import ikb
 from services.pricing import money
 
 
-def main_menu(is_admin=False, location_name=None):
-    rows = []
-    if location_name:
-        rows.append([(f"📍 {location_name}", "choose_loc")])
-    rows.append([("🍽 Меню", "menu")])
+def main_menu(is_admin=False):
+    rows = [
+        [("🍽 Меню", "menu")],
+    ]
     rows.append([("🛒 Корзина", "cart"), ("📋 Мои заказы", "orders")])
     rows.append([("⏱ Сколько ждать?", "wait")])
     if is_admin:
@@ -23,9 +22,11 @@ def locations_kb(rows):
     return ikb(kb)
 
 
-def categories_kb(category_codes):
+def categories_kb(category_codes, shawarma_available=True):
     labels = {"fries": "🍟 Картофель фри", "drink": "🥤 Напитки", "other": "🍴 Другое"}
-    rows = [("🥙 Шаурма", "cat:shawarma")]
+    rows = []
+    if shawarma_available:
+        rows.append(("🥙 Шаурма", "cat:shawarma"))
     for c in category_codes:
         if c in labels:
             rows.append((labels[c], f"cat:{c}"))

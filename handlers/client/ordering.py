@@ -1,4 +1,4 @@
-"""Оформление заказа: точка → имя → телефон → подтверждение."""
+"""Оформление заказа: имя → телефон → подтверждение."""
 import time
 
 from aiogram import Router, F
@@ -8,12 +8,11 @@ from aiogram.fsm.context import FSMContext
 
 from database import db as dbmod
 from database.repositories import cart as cart_repo
-from database.repositories import locations as loc_repo
 from database.repositories import orders as orders_repo
 from handlers.client import common
 from keyboards import client as kb
 from keyboards import admin as adm_kb
-from services import pricing, phone as phone_service, queue as queue_service, notifications
+from services import pricing, phone as phone_service, notifications
 from states.states import OrderCheckout
 
 router = Router()
@@ -24,12 +23,6 @@ async def cb_checkout(cq: CallbackQuery, state: FSMContext):
     await cq.answer()
     async with dbmod.db() as conn:
         items = await cart_repo.cart_get(conn, cq.from_user.id)
-        loc_id, _ = await common.current_location(conn, cq.from_user.id)
-        locs = await loc_repo.list_locations(conn) if loc_id is None else None
-    if loc_id is None:
-        await cq.message.edit_text("📍 <b>Выберите точку</b>\nГде вам удобно забрать заказ?",
-                                   reply_markup=kb.locations_kb(locs))
-        return
     if not items:
         await cq.message.edit_text("Корзина пуста.", reply_markup=kb.cart(False))
         return
@@ -41,7 +34,6 @@ async def cb_checkout(cq: CallbackQuery, state: FSMContext):
 @router.message(OrderCheckout.waiting_name, F.text == "❌ Отмена")
 @router.message(OrderCheckout.waiting_phone, F.text == "❌ Отмена")
 async def proc_cancel(message: Message, state: FSMContext):
-    """Выход из оформления в любой момент (кнопка «Отмена» или /cancel)."""
     await state.clear()
     await message.answer("Оформление отменено.", reply_markup=kb.remove_kb())
     async with dbmod.db() as conn:
@@ -77,14 +69,11 @@ async def proc_phone(message: Message, state: FSMContext):
     data = await state.get_data()
     async with dbmod.db() as conn:
         items = await cart_repo.cart_get(conn, message.from_user.id)
-        _, loc = await common.current_location(conn, message.from_user.id)
     lines = "\n".join(f"{i}. {pricing.item_name(it)}" for i, it in enumerate(items, 1))
     total = pricing.order_price(items)
     await state.set_state(OrderCheckout.waiting_confirm)
-    loc_line = f"\n📍 Точка: <b>{loc['name']}</b>" if loc else ""
-    # Снимаем reply-клавиатуру «Поделиться номером», чтобы клиент не остался заблокирован.
     await message.answer(
-        f"<b>Проверьте заказ</b>\n\n{lines}\n\nИтого: <b>{pricing.money(total)}</b>{loc_line}\n\n"
+        f"<b>Проверьте заказ</b>\n\n{lines}\n\nИтого: <b>{pricing.money(total)}</b>\n\n"
         f"Имя: <b>{data['client_name']}</b>\nТелефон: <b>{phone}</b>",
         reply_markup=kb.remove_kb())
     await message.answer("Всё верно? Подтвердите заказ:", reply_markup=kb.confirm_kb())
@@ -105,40 +94,29 @@ async def cb_confirm(cq: CallbackQuery, state: FSMContext):
         loc_id, loc = await common.current_location(conn, user.id)
         if loc is None:
             await state.clear()
-            locs = await loc_repo.list_locations(conn)
-            await cq.message.edit_text("📍 Сначала выберите точку:",
-                                       reply_markup=kb.locations_kb(locs))
+            await cq.message.edit_text("Точка продаж пока не настроена.")
             return
         now = time.time()
-        work = pricing.order_work(items)
         total = pricing.order_price(items)
-        active = await orders_repo.list_active(conn, loc_id)
-        eta, pos, _ = queue_service.schedule(active, now, extra_work=work,
-                                             stations=loc["stations"])
         code = await orders_repo.next_code(conn, now, loc_id)
         order_id = await orders_repo.create_order(
             conn, user.id, user.username,
             data["client_name"], data["client_phone"],
-            items, total, work, code, location_id=loc_id)
+            items, total, 0, code, location_id=loc_id)
         await cart_repo.cart_clear(conn, user.id)
-        admin_ids = await notifications.admin_ids_for_location(conn, loc_id)
-        ready_at = now + eta
+        admin_ids = await notifications.all_admin_ids(conn)
     await state.clear()
     summary = "; ".join(pricing.item_name(i) for i in items)
     await cq.message.edit_text(
         f"✅ <b>Заказ #{code} принят</b>\n\n{summary}\n"
-        f"Сумма: <b>{pricing.money(total)}</b>\n"
-        f"📍 Точка: <b>{loc['name']}</b>\n\n"
-        f"📍 Вы <b>{pos}-й</b> в очереди\n"
-        f"⏱ Готовность примерно {pricing.fmt_time(eta)}\n"
-        f"🕒 Ориентировочно в {time.strftime('%H:%M', time.localtime(ready_at))}\n\n"
-        f"Оплата на кассе. Номер заказа указан на упаковке — мы напишем, когда будет готово.",
+        f"Сумма: <b>{pricing.money(total)}</b>\n\n"
+        "🔥 Мастер скоро возьмёт заказ в работу и укажет время ожидания — "
+        "мы напишем, сколько ждать.\n\n"
+        "Оплата на кассе. Номер заказа указан на упаковке — мы напишем, когда будет готово.",
         reply_markup=kb.order_done())
     admin_text = (f"🔔 <b>Новый заказ #{code}</b>\n\n{summary}\n"
-                  f"Сумма: <b>{pricing.money(total)}</b>\n"
-                  f"📍 Точка: {loc['name']}\n\n"
+                  f"Сумма: <b>{pricing.money(total)}</b>\n\n"
                   f"Имя: {data['client_name']}\nТелефон: {data['client_phone']}")
-    # Кнопка «Взять в работу» прямо в уведомлении — админу не нужно искать очередь.
     await notifications.notify_users(cq.bot, admin_ids, admin_text,
                                      reply_markup=adm_kb.new_order(order_id, code))
 

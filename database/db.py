@@ -1,4 +1,7 @@
-"""Подключение к SQLite, схема, миграции и стартовое наполнение меню."""
+"""Подключение к SQLite, схема, миграции и служебное наполнение.
+
+Меню больше не засеивается стартовыми данными — его вводят с нуля через админку.
+"""
 import os
 import time
 from contextlib import asynccontextmanager
@@ -95,6 +98,8 @@ CREATE TABLE IF NOT EXISTS orders (
     started_at REAL,
     ready_at REAL,
     done_at REAL,
+    eta_minutes INTEGER,
+    eta_at REAL,
     location_id INTEGER,
     phone_order INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'telegram'
@@ -108,34 +113,6 @@ CREATE TABLE IF NOT EXISTS carts (
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at);
 """
-
-DEFAULT_SIZES = [
-    ("Маленькая · 250 г", 250, 9.50, 180, 0),
-    ("Средняя · 350 г", 350, 12.50, 240, 1),
-    ("Большая · 480 г", 480, 15.50, 300, 2),
-]
-DEFAULT_SHAWARMAS = [
-    ("Классическая от шефа", "лаваш, курица, овощи, соус", 0.0, 0, 0),
-    ("Мексиканская", "лаваш, говядина, фасоль, кукуруза, острый соус", 1.50, 30, 1),
-    ("Острая", "лаваш, курица, перец чили, острый соус", 0.50, 20, 2),
-    ("Сырная", "лаваш, курица, двойной сыр, соус", 2.00, 30, 3),
-    ("Вегетарианская", "лаваш, овощи, фалафель, соус", 1.00, 20, 4),
-]
-DEFAULT_ADDONS = [
-    ("Двойной сыр", 2.00, 20, 0),
-    ("Халапеньо", 1.50, 10, 1),
-    ("Двойное мясо", 4.00, 40, 2),
-    ("Соус чесночный", 1.00, 5, 3),
-    ("Картофель фри", 3.50, 180, 4),
-    ("Напиток 0.5", 2.50, 10, 5),
-]
-DEFAULT_PRODUCTS = [
-    ("fries", "Картофель фри", "Хрустящий картофель", 3.50, 180, 0),
-    ("fries", "Картофель по-деревенски", "Дольками со специями", 4.00, 200, 1),
-    ("drink", "Напиток 0.5", "Кола / Спрайт / Фанта", 2.50, 10, 0),
-    ("drink", "Чай", "Чёрный / зелёный", 1.50, 120, 1),
-    ("drink", "Кофе", "Американо", 2.00, 120, 2),
-]
 
 
 def _db_path() -> str:
@@ -170,7 +147,6 @@ async def init_db():
     conn.row_factory = aiosqlite.Row
     await conn.executescript(SCHEMA)
 
-    # Миграции для уже существующих БД: добавляем недостающие колонки.
     cols = await _columns(conn, "orders")
     had_source = "source" in cols
     for col, ddl in (
@@ -180,11 +156,12 @@ async def init_db():
         ("location_id", "INTEGER"),
         ("phone_order", "INTEGER NOT NULL DEFAULT 0"),
         ("source", "TEXT NOT NULL DEFAULT 'telegram'"),
+        ("eta_minutes", "INTEGER"),
+        ("eta_at", "REAL"),
     ):
         if col not in cols:
             await conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
     if not had_source:
-        # Заказы, оформленные по телефону до появления колонки source.
         await conn.execute("UPDATE orders SET source='phone' WHERE phone_order=1")
 
     for table in ("sizes", "shawarmas", "addons", "products"):
@@ -202,31 +179,10 @@ async def init_db():
 
 
 async def _seed(conn):
-    cur = await conn.execute("SELECT COUNT(*) n FROM sizes")
-    if (await cur.fetchone())["n"] == 0:
-        await conn.executemany(
-            "INSERT INTO sizes(name, grams, price, prep_seconds, sort) VALUES(?,?,?,?,?)",
-            DEFAULT_SIZES)
+    """Служебное наполнение: одна точка продаж по умолчанию и суперадмины из env.
 
-    cur = await conn.execute("SELECT COUNT(*) n FROM shawarmas")
-    if (await cur.fetchone())["n"] == 0:
-        await conn.executemany(
-            "INSERT INTO shawarmas(name, description, price_surcharge, prep_seconds, sort) VALUES(?,?,?,?,?)",
-            DEFAULT_SHAWARMAS)
-
-    cur = await conn.execute("SELECT COUNT(*) n FROM addons")
-    if (await cur.fetchone())["n"] == 0:
-        await conn.executemany(
-            "INSERT INTO addons(name, price, prep_seconds, sort) VALUES(?,?,?,?)",
-            DEFAULT_ADDONS)
-
-    cur = await conn.execute("SELECT COUNT(*) n FROM products")
-    if (await cur.fetchone())["n"] == 0:
-        await conn.executemany(
-            "INSERT INTO products(category, name, description, price, prep_seconds, sort) VALUES(?,?,?,?,?,?)",
-            DEFAULT_PRODUCTS)
-
-    # Точка продаж по умолчанию (обратная совместимость и первая точка).
+    Меню намеренно НЕ наполняем — его вводят с нуля через админку.
+    """
     cur = await conn.execute("SELECT id FROM locations WHERE active=1 ORDER BY sort, id LIMIT 1")
     row = await cur.fetchone()
     if row is None:
@@ -236,10 +192,13 @@ async def _seed(conn):
         cur = await conn.execute(
             "INSERT INTO locations(name, address, stations, working_hours, active, sort, created_at) "
             "VALUES(?,?,?,?,?,?,?)",
-            ("Основная", "", config.STATIONS, "", 1, 0, time.time()))
+            ("Основная", "", 2, "", 1, 0, time.time()))
         default_location_id = cur.lastrowid
     else:
         default_location_id = row["id"]
+
+    # Пока точка одна — остальные скрываем, но не удаляем (драфт на будущее).
+    await conn.execute("UPDATE locations SET active=0 WHERE id<>?", (default_location_id,))
 
     # Суперадмины из env автоматически попадают в таблицу admins.
     for uid in config.ADMIN_IDS:

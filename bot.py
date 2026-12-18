@@ -9,7 +9,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 import config
 from database import db as dbmod
-from handlers.admin import menu_admin, orders_admin, locations_admin, admins_admin, phone_order
+from handlers.admin import menu_admin, orders_admin, admins_admin, phone_order
 from handlers.client import start, menu, cart, ordering, my_orders
 
 
@@ -33,11 +33,10 @@ async def main():
     dp.include_router(my_orders.router)
     dp.include_router(orders_admin.router)
     dp.include_router(menu_admin.router)
-    dp.include_router(locations_admin.router)
     dp.include_router(admins_admin.router)
     dp.include_router(phone_order.router)
 
-    logging.info("%s: бот запущен, мест на гриле: %s", config.SHOP_NAME, config.STATIONS)
+    logging.info("%s: бот запущен", config.SHOP_NAME)
     await dp.start_polling(bot)
 
 
