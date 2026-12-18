@@ -107,5 +107,7 @@ python bot.py
   вручную по Telegram ID / @username.
 
 ## 8. Настройки (env)
-- `BOT_TOKEN`, `ADMIN_IDS` (суперадмины), `DB_PATH`, `CURRENCY`, `SHOP_NAME`.
+- `BOT_TOKEN`, `ADMIN_IDS` (суперадмины), `DB_PATH`, `CURRENCY`, `SHOP_NAME`,
+  `TIMEZONE` (IANA-пояс для отображения времени и границ дня, по умолчанию
+  `Europe/Minsk`; применяется через `TZ` + `time.tzset()` в `config.py`).
   (`STATIONS`/`OVERHEAD` удалены — время готовки больше не считается.)

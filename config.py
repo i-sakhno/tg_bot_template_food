@@ -4,6 +4,7 @@
 (load_dotenv(override=False)), что удобно при деплое на хостинг.
 """
 import os
+import time
 
 try:
     from dotenv import load_dotenv
@@ -26,3 +27,10 @@ if not os.path.isabs(DB_PATH):
     DB_PATH = os.path.join(BASE_DIR, DB_PATH)
 CURRENCY = os.environ.get("CURRENCY", "BYN")
 SHOP_NAME = os.environ.get("SHOP_NAME", "Шаурма у шефа")
+
+# Часовой пояс для отображения времени и границ дня (IANA, напр. Europe/Minsk).
+# Не зависит от часового пояса сервера/хостинга (там обычно UTC).
+TIMEZONE = os.environ.get("TIMEZONE", "Europe/Minsk").strip() or "Europe/Minsk"
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = TIMEZONE
+    time.tzset()
