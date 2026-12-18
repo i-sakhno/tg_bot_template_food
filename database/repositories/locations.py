@@ -47,3 +47,13 @@ async def delete_location(conn, location_id):
         return False
     await conn.execute("DELETE FROM locations WHERE id=?", (location_id,))
     return True
+
+
+async def get_default_location(conn):
+    """Единственная (основная) точка продаж. Пока точка одна — берём первую активную."""
+    cur = await conn.execute("SELECT * FROM locations WHERE active=1 ORDER BY sort, id LIMIT 1")
+    row = await cur.fetchone()
+    if row is not None:
+        return row
+    cur = await conn.execute("SELECT * FROM locations ORDER BY sort, id LIMIT 1")
+    return await cur.fetchone()

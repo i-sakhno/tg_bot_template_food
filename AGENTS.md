@@ -54,7 +54,8 @@ python bot.py
   location_id)
 - `orders` — заказы (code, user_id, username, client_name, client_phone,
   items[json], total, work, status, created_at, started_at, ready_at, done_at,
-  location_id, source['telegram'|'phone'|'offline'], phone_order[устар.])
+  location_id, eta_minutes, eta_at, source['telegram'|'phone'|'offline'],
+  phone_order[устар.])
 - `carts` — корзина (user_id PK, items[json], updated_at, location_id)
 - `kv` — key-value (счётчики, seq дня)
 
@@ -102,5 +103,5 @@ python bot.py
   вручную по Telegram ID / @username.
 
 ## 8. Настройки (env)
-- `BOT_TOKEN`, `ADMIN_IDS` (суперадмины), `DB_PATH`, `STATIONS` (дефолтные
-  места на гриле), `OVERHEAD`, `CURRENCY`, `SHOP_NAME`.
+- `BOT_TOKEN`, `ADMIN_IDS` (суперадмины), `DB_PATH`, `CURRENCY`, `SHOP_NAME`.
+  (`STATIONS`/`OVERHEAD` удалены — время готовки больше не считается.)

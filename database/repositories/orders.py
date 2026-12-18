@@ -105,6 +105,16 @@ async def set_status(conn, order_id, status, now):
     elif status == "ready":
         await conn.execute("UPDATE orders SET status=?, ready_at=? WHERE id=?", (status, now, order_id))
     elif status == "done":
-        await conn.execute("UPDATE orders SET status=?, done_at=? WHERE id=?", (status, now, order_id))
+        await conn.execute("UPDATE orders SET status=?, done_at=?, client_phone=NULL WHERE id=?", (status, now, order_id))
     else:
         await conn.execute("UPDATE orders SET status=? WHERE id=?", (status, order_id))
+
+
+async def start_cooking(conn, order_id, now, minutes):
+    """Взять заказ в работу и сохранить оценку ожидания (минуты, заданные мастером)."""
+    minutes = int(minutes)
+    eta_at = now + minutes * 60
+    await conn.execute(
+        "UPDATE orders SET status='cooking', started_at=?, eta_minutes=?, eta_at=? WHERE id=?",
+        (now, minutes, eta_at, order_id))
+    return eta_at

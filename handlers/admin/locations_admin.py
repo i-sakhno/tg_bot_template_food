@@ -1,4 +1,8 @@
-"""Админ: управление точками продаж (только суперадмин)."""
+"""Админ: управление точками продаж (только суперадмин).
+
+ДРАФТ НА БУДУЩЕЕ (несколько точек): этот роутер сейчас НЕ подключён в bot.py.
+Пока точка одна — раздел «Точки» скрыт из интерфейса.
+"""
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext

@@ -1,8 +1,7 @@
-"""Форматирование цен и расчёт стоимости/времени позиций.
+"""Форматирование цен и расчёт стоимости позиций (снимки для корзины/заказа).
 
-Позиция в корзине/заказе — это «снимок» (snapshot), уже содержащий готовое
-название, цену и время готовки на единицу. Благодаря этому заказ не меняется,
-даже если админ позже отредактирует меню.
+Время готовки больше не хранится и не считается — его задаёт мастер при взятии
+заказа в работу, поэтому в снимке позиции поля prep нет.
 """
 import config
 
@@ -25,10 +24,6 @@ def item_price(it):
     return float(it["price"]) * int(it.get("qty", 1))
 
 
-def item_work(it):
-    return int(it["prep"]) * int(it.get("qty", 1))
-
-
 def item_name(it):
     name = it["title"]
     if int(it.get("qty", 1)) > 1:
@@ -40,21 +35,15 @@ def order_price(items):
     return sum(item_price(i) for i in items)
 
 
-def order_work(items):
-    return sum(item_work(i) for i in items) + config.OVERHEAD
-
-
 def build_shawarma_item(size, shawarma, addons):
     base = size["name"].split(" · ")[0]
     title = f"{base} · {shawarma['name']}"
     if addons:
         title += " + " + ", ".join(a["name"].lower() for a in addons)
     price = size["price"] + shawarma["price_surcharge"] + sum(a["price"] for a in addons)
-    prep = size["prep_seconds"] + shawarma["prep_seconds"] + sum(a["prep_seconds"] for a in addons)
     return {
         "title": title,
         "price": price,
-        "prep": prep,
         "qty": 1,
         "meta": {
             "kind": "shawarma",
@@ -69,7 +58,6 @@ def build_product_item(product):
     return {
         "title": product["name"],
         "price": product["price"],
-        "prep": product["prep_seconds"],
         "qty": 1,
         "meta": {
             "kind": "product",

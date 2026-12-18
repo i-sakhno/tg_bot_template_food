@@ -11,7 +11,7 @@ from database.repositories import menu as menu_repo
 from database.repositories import orders as orders_repo
 from handlers.admin import orders_admin
 from keyboards import admin as adm_kb
-from services import auth, pricing, phone as phone_service, queue as queue_service
+from services import auth, pricing, phone as phone_service
 from states.states import PhoneOrder
 
 router = Router()
@@ -39,7 +39,7 @@ async def _begin(msg, state, loc, mode="phone"):
     await state.update_data(location_id=loc["id"], items=[], size_id=None,
                             shawarma_id=None, addons=[], mode=mode)
     async with dbmod.db() as conn:
-        codes = await menu_repo.list_categories(conn, loc["id"])
+        codes = await menu_repo.list_categories(conn)
     await msg.edit_text(_po_header(loc, [], mode) + "Что добавить в заказ?",
                         reply_markup=adm_kb.po_categories(codes))
 
@@ -111,7 +111,7 @@ async def cb_po_home(cq: CallbackQuery, state: FSMContext):
     mode = data.get("mode", "phone")
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
-        codes = await menu_repo.list_categories(conn, loc_id)
+        codes = await menu_repo.list_categories(conn)
     await cq.answer()
     await cq.message.edit_text(_po_header(loc, items, mode) + "Что добавить в заказ?",
                                reply_markup=adm_kb.po_categories(codes))
@@ -135,9 +135,9 @@ async def cb_po_cat(cq: CallbackQuery, state: FSMContext):
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
         if cat == "shawarma":
-            sizes = await menu_repo.list_sizes(conn, loc_id)
+            sizes = await menu_repo.list_sizes(conn)
         else:
-            products = await menu_repo.list_products(conn, category=cat, location_id=loc_id)
+            products = await menu_repo.list_products(conn, category=cat)
     if cat == "shawarma":
         await state.update_data(size_id=None, shawarma_id=None, addons=[])
         await cq.message.edit_text(
@@ -162,9 +162,9 @@ async def cb_po_sz(cq: CallbackQuery, state: FSMContext):
     loc_id = data.get("location_id")
     async with dbmod.db() as conn:
         size = await menu_repo.get_size(conn, size_id)
-        shawarmas = await menu_repo.list_shawarmas(conn, loc_id)
-    if not size:
-        await cq.answer("Размер не найден", show_alert=True)
+        shawarmas = await menu_repo.list_shawarmas(conn)
+    if not size or not size["active"]:
+        await cq.answer("Размер недоступен", show_alert=True)
         return
     await cq.answer()
     await state.update_data(size_id=size_id, shawarma_id=None, addons=[])
@@ -182,9 +182,9 @@ async def cb_po_sh(cq: CallbackQuery, state: FSMContext):
     async with dbmod.db() as conn:
         size = await menu_repo.get_size(conn, data.get("size_id"))
         sh = await menu_repo.get_shawarma(conn, sh_id)
-        addons = await menu_repo.list_addons(conn, loc_id)
-    if not size or not sh:
-        await cq.answer("Позиция не найдена", show_alert=True)
+        addons = await menu_repo.list_addons(conn)
+    if not size or not size["active"] or not sh or not sh["active"]:
+        await cq.answer("Позиция недоступна", show_alert=True)
         return
     await cq.answer()
     await state.update_data(shawarma_id=sh_id, addons=[])
@@ -218,9 +218,9 @@ async def cb_po_ad(cq: CallbackQuery, state: FSMContext):
     async with dbmod.db() as conn:
         size = await menu_repo.get_size(conn, data.get("size_id"))
         sh = await menu_repo.get_shawarma(conn, data.get("shawarma_id"))
-        addons = await menu_repo.list_addons(conn, loc_id)
-    if not size or not sh:
-        await cq.answer("Позиция не найдена", show_alert=True)
+        addons = await menu_repo.list_addons(conn)
+    if not size or not size["active"] or not sh or not sh["active"]:
+        await cq.answer("Позиция недоступна", show_alert=True)
         return
     await cq.answer()
     await _po_show_addons(cq, state, size, sh, addons)
@@ -234,7 +234,7 @@ async def cb_po_ad_ok(cq: CallbackQuery, state: FSMContext):
     async with dbmod.db() as conn:
         size = await menu_repo.get_size(conn, data.get("size_id"))
         sh = await menu_repo.get_shawarma(conn, data.get("shawarma_id"))
-        all_addons = await menu_repo.list_addons(conn, loc_id)
+        all_addons = await menu_repo.list_addons(conn)
     if not size or not sh:
         await cq.answer("Сессия устарела, начните заново", show_alert=True)
         return
@@ -252,8 +252,8 @@ async def cb_po_prod(cq: CallbackQuery, state: FSMContext):
     items = list(data.get("items") or [])
     async with dbmod.db() as conn:
         p = await menu_repo.get_product(conn, prod_id)
-    if not p:
-        await cq.answer("Позиция не найдена", show_alert=True)
+    if not p or not p["active"]:
+        await cq.answer("Позиция недоступна", show_alert=True)
         return
     await cq.answer()
     items.append(pricing.build_product_item(p))
@@ -268,7 +268,7 @@ async def _show_po_cart(cq, state):
     mode = data.get("mode", "phone")
     async with dbmod.db() as conn:
         loc = await loc_repo.get_location(conn, loc_id)
-        codes = await menu_repo.list_categories(conn, loc_id)
+        codes = await menu_repo.list_categories(conn)
     if items:
         await cq.message.edit_text(_po_header(loc, items, mode),
                                    reply_markup=adm_kb.po_after_add())
@@ -366,15 +366,13 @@ async def cb_po_confirm(cq: CallbackQuery, state: FSMContext):
             await state.clear()
             return
         now = time.time()
-        work = pricing.order_work(items)
         total = pricing.order_price(items)
         active = await orders_repo.list_active(conn, loc_id)
-        eta, pos, _ = queue_service.schedule(active, now, extra_work=work,
-                                             stations=loc["stations"])
+        pos = len(active) + 1
         code = await orders_repo.next_code(conn, now, loc_id)
         await orders_repo.create_order(
             conn, 0, None, data.get("client_name", ""), data.get("client_phone", ""),
-            items, total, work, code, location_id=loc_id, source=source)
+            items, total, 0, code, location_id=loc_id, source=source)
     await state.clear()
     summary = "; ".join(pricing.item_name(i) for i in items)
     label = "офлайн" if source == "offline" else "по телефону"

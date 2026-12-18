@@ -33,3 +33,10 @@ async def notify_client(bot, user_id, text):
         await bot.send_message(user_id, text, parse_mode="HTML")
     except Exception as e:  # noqa: BLE001
         logging.warning("Не удалось уведомить клиента %s: %s", user_id, e)
+
+
+async def all_admin_ids(conn):
+    """ID всех, кому слать уведомления о заказах: суперадмины из env + все активные админы."""
+    ids = set(config.ADMIN_IDS)
+    ids.update(await admins_repo.all_admin_ids(conn))
+    return ids

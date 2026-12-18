@@ -59,3 +59,9 @@ async def admin_ids_for_location(conn, location_id):
         "SELECT admin_user_id FROM admin_locations WHERE location_id=?))",
         (location_id,))
     return [r["user_id"] for r in await cur.fetchall()]
+
+
+async def all_admin_ids(conn):
+    """ID всех активных администраторов (для уведомлений; точка пока одна)."""
+    cur = await conn.execute("SELECT user_id FROM admins WHERE active=1")
+    return [r["user_id"] for r in await cur.fetchall()]

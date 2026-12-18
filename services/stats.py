@@ -41,10 +41,10 @@ def build_day_stats(rows):
         bucket = by_source.setdefault(src, {"count": 0, "revenue": 0.0})
         bucket["count"] += 1
         bucket["revenue"] += float(o["total"] or 0)
-        if o["client_phone"]:
-            client_keys.add(("phone", o["client_phone"]))
-        elif o["user_id"]:
+        if o["user_id"]:
             client_keys.add(("user", o["user_id"]))
+        elif o["client_phone"]:
+            client_keys.add(("phone", o["client_phone"]))
         else:
             client_keys.add(("order", o["id"]))
     count = len(active)
@@ -84,7 +84,7 @@ def build_csv(rows, loc_by_id):
     """CSV с построчным списком заказов (открывается в Excel)."""
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";")
-    writer.writerow(["Номер", "Точка", "Источник", "Статус", "Имя", "Телефон",
+    writer.writerow(["Номер", "Точка", "Источник", "Статус", "Имя",
                      "Состав", "Сумма", "Создан"])
     for o in rows:
         items = json.loads(o["items"])
@@ -96,7 +96,6 @@ def build_csv(rows, loc_by_id):
             SOURCE_LABELS.get(src, src),
             _STATUS_LABELS.get(o["status"], o["status"]),
             o["client_name"] or "",
-            o["client_phone"] or "",
             "; ".join(pricing.item_name(it) for it in items),
             f"{float(o['total'] or 0):.2f}".replace(".", ","),
             time.strftime("%H:%M", time.localtime(o["created_at"])),

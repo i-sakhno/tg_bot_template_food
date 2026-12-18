@@ -1,6 +1,8 @@
-"""Оценка очереди и времени ожидания (симуляция цеха)."""
-import config
+"""Очередь и ожидание: время готовности задаёт мастер при взятии заказа в работу.
 
+Никакой симуляции по времени готовки нет: показываем и отсчитываем только то,
+что указал мастер (orders.eta_minutes / orders.eta_at).
+"""
 STATUS = {
     "new": "🕐 в очереди",
     "cooking": "🔥 в работе",
@@ -11,36 +13,32 @@ STATUS = {
 ACTIVE = ("new", "cooking")
 
 
+def _field(o, name):
+    try:
+        return o[name]
+    except (KeyError, IndexError):
+        return None
+
+
+def eta_minutes(o):
+    return _field(o, "eta_minutes")
+
+
+def eta_at(o):
+    return _field(o, "eta_at")
+
+
 def remaining(o, now):
-    """Сколько секунд работы ещё осталось у заказа."""
-    if o["status"] == "cooking":
-        elapsed = now - (o["started_at"] or now)
-        return max(45.0, o["work"] - elapsed)
-    return float(o["work"])
+    """Сколько секунд осталось до готовности по оценке мастера (или None)."""
+    if o["status"] != "cooking":
+        return None
+    t = eta_at(o)
+    if not t:
+        return None
+    return max(0.0, float(t) - now)
 
 
-def schedule(rows, now, extra_work=None, stations=None):
-    """
-    Симуляция: `stations` параллельных мест точки (по умолчанию config.STATIONS),
-    FIFO по времени создания. Возвращает (eta, position, finish_by_id).
-    Если extra_work не задан, возвращает eta=None (только карту финишей).
-    """
-    places = stations if stations is not None else config.STATIONS
-    free = [now] * max(1, int(places))
-    finish = {}
-    for o in rows:
-        start = max(now, min(free))
-        i = free.index(min(free))
-        end = start + remaining(o, now)
-        free[i] = end
-        finish[o["id"]] = end
-
-    position = len(rows) + 1
-    eta = None
-    if extra_work is not None:
-        start = max(now, min(free))
-        i = free.index(min(free))
-        end = start + float(extra_work)
-        free[i] = end
-        eta = end - now
-    return eta, position, finish
+def max_remaining(rows, now):
+    """Максимальный остаток среди заказов в работе (или None)."""
+    lefts = [r for r in (remaining(o, now) for o in rows) if r is not None]
+    return max(lefts) if lefts else None
